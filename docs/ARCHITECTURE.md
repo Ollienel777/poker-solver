@@ -408,7 +408,7 @@ The pipeline runs once per parameter set and writes bucket tables to disk:
 5. **Buckets.** Each street's clusters are numbered by their centre's mean equity, the weakest 0, so buckets near in number hold hands near in strength (DECISIONS P94). The river's bucket of a hand is that of its count.
 6. **Cache.** One file per street, `<street>.pkb` in `buckets/`: a header of 72 bytes (format version, parameters, seed, how the clustering went, content hash) followed by one little-endian `u16` bucket per canonical index (DECISIONS P95). That is 2.6 MB for the flop, 27.9 MB for the turn and 246.3 MB for the river. A file is written under a temporary name and renamed, and `BucketFile` memory-maps it on load, checks its header and length, and hashes it on request. `pk_abstraction::buckets::build` runs steps 1 to 5 for one street, and `solver build-buckets` writes its file.
 
-Each street starts at about 200 buckets, tuned against the preflop memory budget.
+Each street starts at about 200 buckets, tuned against the preflop memory budget. At 200, with 50 bins and 100 iterations, the river builds in about 6 s, the flop in 1m 20s and the turn in 8m 30s on 16 threads, the turn at 970 MB resident at the most; M6's gate built each twice to the same bytes and checked them on sets and nut flush draws ([BENCHMARKS.md](BENCHMARKS.md#the-builds-of-the-m6-gate)).
 
 ## preflop
 

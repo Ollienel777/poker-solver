@@ -281,8 +281,9 @@ struct Printer {
 struct PrinterState {
     /// When the step under way began.
     step: Instant,
-    /// The centres seeded so far.
+    /// The centres seeded so far, and when the last was.
     centres: usize,
+    seeded: Instant,
 }
 
 impl Printer {
@@ -292,6 +293,7 @@ impl Printer {
             state: Mutex::new(PrinterState {
                 step: Instant::now(),
                 centres: 0,
+                seeded: Instant::now(),
             }),
         }
     }
@@ -321,7 +323,10 @@ impl Printer {
                 );
                 state.step = Instant::now();
             }
-            Progress::Seeding { centres, .. } => state.centres = centres,
+            Progress::Seeding { centres, .. } => {
+                state.centres = centres;
+                state.seeded = Instant::now();
+            }
             Progress::Iteration {
                 iteration,
                 moved,
@@ -333,10 +338,11 @@ impl Printer {
                         format!(
                             "{} centres by k-means++ in {}",
                             state.centres,
-                            duration(state.step.elapsed())
+                            duration(state.seeded - state.step)
                         ),
                     );
-                    state.step = Instant::now();
+                    // The iterations' times count from the end of the seeding.
+                    state.step = state.seeded;
                     println!();
                     println!(
                         "{:>10}  {:>12}  {:>14}  {:>10}",
