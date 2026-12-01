@@ -16,3 +16,7 @@ proptest.workspace = true
 [[bench]]
 name = "evaluate"
 harness = false
+
+[[bench]]
+name = "indexer"
+harness = false

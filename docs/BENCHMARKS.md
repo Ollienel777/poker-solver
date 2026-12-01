@@ -666,3 +666,18 @@ The spot is `reference/ranges/a/BTN_vs_BB_SRP_recorded.toml` on Ks7d2c under `co
 | every other node: a decision, a deal or an end on a street already loaded | 2 to 4 ms |
 
 The whole test took 68 s.
+
+## The abstraction (M6)
+
+The card abstraction runs once per parameter set, so what matters is the time of a whole build of each street, recorded here as each part lands. The indexer, the river equity table, the histograms and the clustering are each timed on their own, on all 16 threads unless a row says otherwise.
+
+```bash
+cargo bench -p pk-core --bench indexer
+```
+
+| Date | Part | What was timed | Time | How |
+| --- | --- | --- | --- | --- |
+| 2026-12-01 | the hand indexer (#51) | `index` of a river hand, `HandIndexer::hold_em(5)`, one thread | 246 ns a hand | `--bench indexer`, 10,000 fixed hands |
+| 2026-12-01 | the hand indexer (#51) | `unindex` of a river index, one thread | 614 ns an index | the same |
+
+Of the 246 ns of `index`, about 150 go to the four suits' colex ranks, whose loops over each suit's cards branch on how many there are. Building with `popcnt` took `index` to 203 ns; the workspace does not set a target CPU, and nothing in M6 is changed for it. At these speeds the 1.39 billion lookups of the flop's histograms cost about 6 minutes on one thread, well under a minute on 16, so the indexer is left as it is until a whole build shows otherwise.
