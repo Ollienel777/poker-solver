@@ -673,11 +673,13 @@ The card abstraction runs once per parameter set, so what matters is the time of
 
 ```bash
 cargo bench -p pk-core --bench indexer
+cargo test --release -p pk-abstraction -- --ignored --nocapture   # the whole tables, timed
 ```
 
 | Date | Part | What was timed | Time | How |
 | --- | --- | --- | --- | --- |
 | 2026-12-01 | the hand indexer (#51) | `index` of a river hand, `HandIndexer::hold_em(5)`, one thread | 246 ns a hand | `--bench indexer`, 10,000 fixed hands |
 | 2026-12-01 | the hand indexer (#51) | `unindex` of a river index, one thread | 614 ns an index | the same |
+| 2026-12-01 | the river equity table (#52) | `RiverEquity::build`: 134,459 boards swept, 123,156,254 counts written | 5.1 s on 16 threads; 50.4 s on one | the slow test in `pk_abstraction::river`, `RAYON_NUM_THREADS=1` for one thread |
 
 Of the 246 ns of `index`, about 150 go to the four suits' colex ranks, whose loops over each suit's cards branch on how many there are. Building with `popcnt` took `index` to 203 ns; the workspace does not set a target CPU, and nothing in M6 is changed for it. At these speeds the 1.39 billion lookups of the flop's histograms cost about 6 minutes on one thread, well under a minute on 16, so the indexer is left as it is until a whole build shows otherwise.

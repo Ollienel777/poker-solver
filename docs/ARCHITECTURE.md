@@ -401,7 +401,7 @@ Each solve's resources are recorded as a `pk_postflop::SolveRecord`: the spot an
 
 The pipeline runs once per parameter set and writes bucket tables to disk:
 
-1. **River equity.** Evaluate and sort every river board's hands once. The showdown sweep then gives each hand's equity against a uniform random opponent, stored by canonical river index. This takes about 2.6M boards × 1,081 hands, minutes on a laptop.
+1. **River equity.** For each of the 134,459 boards of five cards up to suit relabelling, evaluate and sort its 1,081 hands once. The showdown sweep, in whole numbers, then gives each hand's `2 × wins + ties` against a uniform random opponent, an exact `u16` out of 1,980, written at the hand's river index (DECISIONS P91). The whole table, 123,156,254 counts, builds in about 5 s on 16 threads, so it is built in memory when needed.
 2. **Histograms.** For each turn hand, a histogram of river equity over the 46 river cards. For each flop hand, a histogram over the 1,081 turn and river runouts. The bin count is configurable and starts at 50.
 3. **Clustering.** k-means with earth mover's distance. For one-dimensional histograms on the same bins, EMD is the L1 distance between the CDFs, so no optimal-transport solver is needed (DECISIONS P11). Initialization is k-means++ from a seeded RNG, and assignment runs in parallel with a fixed reduction order.
 4. **River buckets.** One-dimensional k-means on equity to start. Opponent-cluster hand strength (OCHS) features come later, if spot checks show a problem.
