@@ -7,14 +7,17 @@
 //!   streets are built from.
 //! - [`histograms`] describes each flop and turn hand by the histogram of its river equity over
 //!   the runouts.
+//! - [`kmeans`] clusters the histograms, or the river's equities, under earth mover's distance.
 
 pub mod histograms;
+pub mod kmeans;
 pub mod river;
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub use histograms::{Count, DEFAULT_BINS, Histograms};
+pub use kmeans::{Clustering, KMeans, cluster};
 pub use river::{EQUITY_SCALE, OPPONENT_HANDS, RiverEquity, board_equities};
 
 /// What a build reports as it runs, through the callback it is given.
@@ -29,6 +32,15 @@ pub enum Progress {
         board_cards: u8,
         hands: u64,
         total: u64,
+    },
+    /// Centres chosen by k-means++, of the clusters asked for.
+    Seeding { centres: usize, total: usize },
+    /// An iteration of k-means done: the points whose cluster it changed, and the weighted mean
+    /// distance from a point to its centre, in the points' units, as it assigned them.
+    Iteration {
+        iteration: usize,
+        moved: u64,
+        cost: f64,
     },
 }
 

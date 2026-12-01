@@ -7,7 +7,5 @@ publish.workspace = true
 
 [dependencies]
 pk-core = { path = "../core" }
-rayon.workspace = true
-
-[dev-dependencies]
 rand_chacha.workspace = true
+rayon.workspace = true

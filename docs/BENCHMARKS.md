@@ -683,5 +683,9 @@ cargo test --release -p pk-abstraction -- --ignored --nocapture   # the whole ta
 | 2026-12-01 | the river equity table (#52) | `RiverEquity::build`: 134,459 boards swept, 123,156,254 counts written | 5.1 s on 16 threads; 50.4 s on one | the slow test in `pk_abstraction::river`, `RAYON_NUM_THREADS=1` for one thread |
 | 2026-12-01 | the flop's histograms (#53) | `Histograms::flop`, 50 bins: 1,286,792 hands, 1.39 billion river lookups | 23.6 s on 16 threads | the slow test in `pk_abstraction::histograms` |
 | 2026-12-01 | the turn's histograms (#53) | `Histograms::turn`, 50 bins: 13,960,050 hands, 642 million river lookups | 11.4 s on 16 threads | the same |
+| 2026-12-01 | k-means on the flop (#54) | `cluster` on the flop's histograms, 50 bins, 200 clusters | seeding 1.3 s; 0.5 s an iteration, on 16 threads | a probe test, removed after; 30 iterations |
+| 2026-12-01 | k-means on the turn (#54) | the same on the turn's | seeding 11 s; 4.8 s an iteration | the same; 8 iterations |
 
 Of the 246 ns of `index`, about 150 go to the four suits' colex ranks, whose loops over each suit's cards branch on how many there are. Building with `popcnt` took `index` to 203 ns; the workspace does not set a target CPU, and nothing in M6 is changed for it. At these speeds the 1.39 billion lookups of the flop's histograms cost about 6 minutes on one thread, well under a minute on 16, so the indexer is left as it is until a whole build shows otherwise.
+
+Clustering converges slowly in its tail. On the flop, iteration 10 moved 31,419 of 1,286,792 hands and iteration 30 still 8,582, while the weighted mean distance to a centre fell only from 998.8 to 990.6, in the rows' units of runouts times bins: 0.0183 of equity as earth mover's distance. On the turn, iteration 8 moved 415,416 of 13,960,050 hands at 49.8, 0.0216 of equity. At 4.8 s an iteration, a hundred iterations on the turn take about 8 minutes, so the clustering is left as it is too.
