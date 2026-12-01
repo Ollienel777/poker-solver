@@ -38,7 +38,7 @@
 
 use std::sync::atomic::{AtomicU16, Ordering};
 
-use pk_core::{CardSet, Combo, HandIndexer, HandRank, NUM_CARDS, evaluate};
+use pk_core::{CardSet, Combo, HandIndexer, HandRank, NUM_CARDS, class_size, evaluate};
 use rayon::prelude::*;
 
 use crate::{Progress, Reporter};
@@ -101,10 +101,11 @@ pub fn board_equities(board: CardSet) -> Vec<(Combo, u16)> {
 }
 
 /// Every river hand's `2 × wins + ties` against a random opponent, by its index under
-/// [`HandIndexer::hold_em`]`(5)`.
+/// [`HandIndexer::hold_em`]`(5)`, and how many hands as dealt have each count.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RiverEquity {
     counts: Vec<u16>,
+    dealt: Vec<u64>,
 }
 
 impl RiverEquity {
@@ -120,36 +121,35 @@ impl RiverEquity {
         let reporter = Reporter::new(total, |boards| {
             progress(Progress::RiverEquity { boards, total })
         });
-        (0..total).into_par_iter().for_each(|board| {
-            let board = boards.unindex(0, board)[0];
-            for (combo, count) in board_equities(board) {
-                let index = hands.index(&[combo.cards(), board]);
-                table[index as usize].store(count, Ordering::Relaxed);
-            }
-            reporter.add(1);
-        });
+        // Each board of the class stands for as many boards as dealt as its class holds, and
+        // each of its hands for as many hands as dealt, with the same count.
+        let no_counts = || vec![0u64; usize::from(EQUITY_SCALE) + 1];
+        let dealt = (0..total)
+            .into_par_iter()
+            .fold(no_counts, |mut dealt, board| {
+                let board = boards.unindex(0, board)[0];
+                let boards_dealt = u64::from(class_size(&[board]));
+                for (combo, count) in board_equities(board) {
+                    let index = hands.index(&[combo.cards(), board]);
+                    table[index as usize].store(count, Ordering::Relaxed);
+                    dealt[usize::from(count)] += boards_dealt;
+                }
+                reporter.add(1);
+                dealt
+            })
+            .reduce(no_counts, |mut sum, other| {
+                for (sum, other) in sum.iter_mut().zip(other) {
+                    *sum += other;
+                }
+                sum
+            });
 
         let counts: Vec<u16> = table.into_iter().map(AtomicU16::into_inner).collect();
         assert!(
             counts.iter().all(|&count| count <= EQUITY_SCALE),
             "every river index is written"
         );
-        RiverEquity { counts }
-    }
-
-    /// The table from counts already built, by river index.
-    ///
-    /// # Panics
-    ///
-    /// If there is not one count for each river index, or a count is over [`EQUITY_SCALE`].
-    pub fn from_counts(counts: Vec<u16>) -> RiverEquity {
-        assert_eq!(
-            counts.len() as u64,
-            HandIndexer::hold_em(5).size(1),
-            "one count for each river index"
-        );
-        assert!(counts.iter().all(|&count| count <= EQUITY_SCALE));
-        RiverEquity { counts }
+        RiverEquity { counts, dealt }
     }
 
     /// The `2 × wins + ties` of the river hands of index `index`, out of [`EQUITY_SCALE`].
@@ -166,13 +166,19 @@ impl RiverEquity {
     pub fn counts(&self) -> &[u16] {
         &self.counts
     }
+
+    /// For each count from 0 to [`EQUITY_SCALE`], the number of river hands as dealt, hole cards
+    /// and board, that have it. They sum to C(52, 5) × C(47, 2), 2,809,475,760.
+    pub fn dealt(&self) -> &[u64] {
+        &self.dealt
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::time::Instant;
 
-    use pk_core::{Card, NUM_COMBOS, Range, range_vs_range};
+    use pk_core::{Card, Range, range_vs_range};
     use rand_chacha::ChaCha8Rng;
     use rand_chacha::rand_core::{Rng, SeedableRng};
 
@@ -284,14 +290,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_table_rejects_counts_of_the_wrong_length() {
-        let result = std::panic::catch_unwind(|| RiverEquity::from_counts(vec![0; NUM_COMBOS]));
-        assert!(result.is_err());
-    }
-
-    /// The whole table: its build time, every index written, and random hands as dealt read back
-    /// from it as their board's sweep and the equity calculator give them.
+    /// The whole table: its build time, every index written, random hands as dealt read back from
+    /// it as their board's sweep and a direct count give them, and the hands as dealt with each
+    /// count summing to every hand, at an equity of a half on average.
     #[test]
     #[ignore = "slow"]
     fn the_whole_table_matches_the_sweep_and_the_calculator_on_random_hands() {
@@ -309,6 +310,9 @@ mod tests {
             assert_eq!(count, count_of(&board_equities(board), &hand.to_string()));
             assert_eq!(count, brute_force(board, hand));
         }
-        assert_eq!(table, RiverEquity::from_counts(table.counts().to_vec()));
+        let dealt: u64 = table.dealt().iter().sum();
+        assert_eq!(dealt, 2_598_960 * 1_081);
+        let points: u64 = (0..).zip(table.dealt()).map(|(count, &n)| count * n).sum();
+        assert_eq!(points, dealt * u64::from(OPPONENT_HANDS));
     }
 }

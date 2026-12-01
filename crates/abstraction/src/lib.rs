@@ -8,7 +8,9 @@
 //! - [`histograms`] describes each flop and turn hand by the histogram of its river equity over
 //!   the runouts.
 //! - [`kmeans`] clusters the histograms, or the river's equities, under earth mover's distance.
+//! - [`buckets`] runs the whole pipeline for a street and keeps its buckets in a file.
 
+pub mod buckets;
 pub mod histograms;
 pub mod kmeans;
 pub mod river;
@@ -16,6 +18,7 @@ pub mod river;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+pub use buckets::{BucketError, BucketFile, BucketParams, BucketTable, Header, Street, build};
 pub use histograms::{Count, DEFAULT_BINS, Histograms};
 pub use kmeans::{Clustering, KMeans, cluster};
 pub use river::{EQUITY_SCALE, OPPONENT_HANDS, RiverEquity, board_equities};

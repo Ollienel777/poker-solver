@@ -405,7 +405,8 @@ The pipeline runs once per parameter set and writes bucket tables to disk:
 2. **Histograms.** For each turn hand, a histogram of river equity over the 46 river cards. For each flop hand, a histogram over the 1,081 turn and river runouts. The bin count is configurable and starts at 50; a river count `c` out of 1,980 falls in bin `⌊c × bins / 1980⌋`, with equity 1 in the last. `Histograms` keeps each hand's row cumulatively, as the clustering reads it, in `u8` on the turn (698 MB at 50 bins) and `u16` on the flop (129 MB), with each hand's class size beside it. The flop's take about 24 s and the turn's 11 s on 16 threads.
 3. **Clustering.** k-means with earth mover's distance. For one-dimensional histograms on the same bins, EMD is the L1 distance between the CDFs, so no optimal-transport solver is needed (DECISIONS P11). Initialization is k-means++ from a seeded `ChaCha8Rng`, each centre is the weighted mean of its rows, and each hand weighs its class size (DECISIONS P92, P93). Every number is whole and the centres are kept in fixed point, so the clustering is the same on any number of threads and any machine. The flop seeds 200 centres in 1.3 s and runs an iteration in 0.5 s on 16 threads, the turn in 11 s and 4.8 s.
 4. **River buckets.** One-dimensional k-means on equity to start, by the same code with rows of one number: the 1,981 counts a river hand can have, each weighing the hands as dealt that have it. Opponent-cluster hand strength (OCHS) features come later, if spot checks show a problem.
-5. **Cache.** One file per street: a header (format version, parameters, seed, content hash) followed by one `u16` bucket per canonical index. That is about 2.6 MB for the flop, 28 MB for the turn and 246 MB for the river. Files are memory-mapped on load.
+5. **Buckets.** Each street's clusters are numbered by their centre's mean equity, the weakest 0, so buckets near in number hold hands near in strength (DECISIONS P94). The river's bucket of a hand is that of its count.
+6. **Cache.** One file per street, `<street>.pkb` in `buckets/`: a header of 72 bytes (format version, parameters, seed, how the clustering went, content hash) followed by one little-endian `u16` bucket per canonical index (DECISIONS P95). That is 2.6 MB for the flop, 27.9 MB for the turn and 246.3 MB for the river. A file is written under a temporary name and renamed, and `BucketFile` memory-maps it on load, checks its header and length, and hashes it on request. `pk_abstraction::buckets::build` runs steps 1 to 5 for one street, and `solver build-buckets` writes its file.
 
 Each street starts at about 200 buckets, tuned against the preflop memory budget.
 
@@ -450,7 +451,7 @@ The binary is `solver`.
 | `compare A B [--spot P]`, or `compare A --reference [--keep-reference D]` | M5 |
 | `estimate --ranges F --board B [--tree T]`, or `--spot P` (the memory estimate only) | M5 |
 | `serve FOLDER [--port 8080] [--max-memory 10] [--ranges reference/ranges] [--trees configs/trees]`: the viewer's page and its JSON, from a folder of solution files, and solves started from the page into it, on 127.0.0.1 only | M5b (DECISIONS D24, D25) |
-| `build-buckets --street flop\|turn\|river` | M6 |
+| `build-buckets --street flop\|turn\|river [--buckets 200] [--bins 50] [--iterations 100] [--seed 1] [--out buckets] [--threads N] [--force]` | M6 |
 | `solve-preflop --config a [--iters N] [--checkpoint-dir D] [--resume]` | M7 |
 | `inspect-preflop --config a --node "UTG r BTN c"` | M7 |
 | `export-ranges --config a --formation BTN_vs_BB_SRP \| --all` | M8 |
@@ -657,6 +658,25 @@ A **deal** adds `cards`, each card it can deal in the order of its index, as `{"
 **`--reference`** (DECISIONS P81) runs the reference that `PK_REFERENCE_SOLVER` names, `ExternalSolver::from_env`, on A's spot: the spot of A's file, or `--spot` for a dump, written as a spot file to a folder of its own under the system's temporary folder, with the dump written there or to `--keep-reference`, and the folder removed afterwards. The variable is read before anything else, and when it is unset the error says how to set it and points to [reference/README.md](../reference/README.md). The reference runs as the template gives it, with its own defaults; two lines say when it starts, how long it took and how large its dump is. A program that fails is an error that carries the end of its output on one line.
 
 **M5's gate, against the reference**, on 2026-11-25 (`the_gate_flop_compared_with_the_reference`, in release on 16 threads): `BTN_vs_BB_SRP` on Ks7d2c under `configs/trees/one_bet.toml`, solved by `solve-postflop --target 0.03` in 220 iterations and 87 to 90 s to 0.0299% of the pot and saved whole (218.1 MB, in 15 to 18 s), against the reference's answer, 190 iterations to 0.0297% as it reports it, in 50 to 61 s, a 13.3 MB dump of the flop and the turn, which `compare` maps and compares with the file in 14 s. Two runs gave the same numbers. Every check passes: our strategy measures 0.0298% of the pot exploitable, the reference's figure is held to the limit unmeasured, the values are 0.0084% and 0.0074% of the pot apart, the largest frequency difference is 0.27 points at the 3 flop nodes checked and 2.77 at the 392 turn nodes checked (OOP's bet on the Ah after the flop is checked through), the reach-weighted mean differences 0.15 and 0.21 points, and our reported EVs are those our strategy gives at all 395 nodes checked. The river is compared by neither, since the reference's dump does not hold it. The range file is illustrative, not the hand-recorded ranges the gate is to use.
+
+### build-buckets
+
+`build-buckets` builds one street's buckets with `pk_abstraction::buckets::build` and writes them to `<street>.pkb` in `--out` ([abstraction](#abstraction)).
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--street` | | `flop`, `turn` or `river` |
+| `--buckets N` | 200 | the buckets asked for; k-means makes fewer only when the street has fewer distinct hands |
+| `--bins N` | 50 | the bins of each equity histogram, on the flop and the turn only; refused on the river |
+| `--iterations N` | 100 | the most iterations of k-means |
+| `--seed N` | 1 | the seed of k-means++'s draws |
+| `--out FOLDER` | `buckets` | the folder of the bucket files, made if missing; `buckets/` is gitignored |
+| `--threads N` | all | the threads to build on; the file is the same for every count |
+| `--force` | off | build again even if the file is up to date |
+
+**Up to date.** A file there that was built with the same parameters and whose buckets match its hash is left as it is, and the command says so. Otherwise it says why it builds again: the parameters that differ, or what is wrong with the file.
+
+**What it prints.** The street, the parameters, the file and the threads; a line as the river table and the histograms are done, the centres seeded, and a row for each iteration of k-means with the hands it moved and the mean earth mover's distance from a hand to its centre, in equity; then how the clustering ended, the build's time and peak memory, and the file written with its size and hash.
 
 ## File formats
 

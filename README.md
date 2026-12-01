@@ -115,6 +115,16 @@ target/release/solver serve solutions
 
 It prints the address, `http://127.0.0.1:8080/` unless `--port` says another, and a line per request. The page there shows a solution a node at a time: the board, the action line as steps to click, the actions with their frequencies, a 13x13 grid with each hand's cell coloured by what the hand does, or by its EV, the combos of a hand clicked, and the cards to choose from where the turn or the river is dealt. It reads the server's JSON, `/api/files` for the list and `/api/node?file=BTN_vs_BB_SRP_Ks7d2c.pksol&path=x+b50` for a node, which is what `inspect --json` prints ([ARCHITECTURE.md](docs/ARCHITECTURE.md#serve)). Solutions stay loaded between requests, up to `--max-memory`, 10 GB by default. New solve, on the page, solves a spot from a range file of `reference/ranges` (`--ranges`), a board and a tree of `configs/trees` (`--trees`) into the same folder: it shows what the solve would need before it starts, refuses what `solve-postflop` would refuse, shows the solve's progress while it runs, and opens the new file when it is done. Run `serve` from the repository's root, where the range files' configs are.
 
+`solver build-buckets` builds the card abstraction the preflop solver will use, one street at a time, into `buckets/`:
+
+```bash
+target/release/solver build-buckets --street river   # about 6 s and 246 MB
+target/release/solver build-buckets --street flop
+target/release/solver build-buckets --street turn    # the longest
+```
+
+Every hand of the street, up to suit relabelling, goes into one of 200 buckets of hands of like strength: on the flop and the turn by k-means on the histogram of its river equity over the runouts, on the river by k-means on its equity, with buckets numbered from the weakest. It prints each step's time and each iteration of k-means, and the file's hash; the same parameters give the same file on any number of threads, and a file built with them already is left alone ([ARCHITECTURE.md](docs/ARCHITECTURE.md#build-buckets)).
+
 ## Docs
 
 | File | What it holds |
