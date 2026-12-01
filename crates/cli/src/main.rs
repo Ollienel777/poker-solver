@@ -77,6 +77,15 @@ enum Command {
     /// least recently used dropped first. It prints a line per request, and runs until it is
     /// stopped.
     Serve(commands::serve::Args),
+    /// Build one street's card abstraction for the preflop solver, and write it to a file.
+    ///
+    /// Every hand of the street, up to suit relabelling, is put in a bucket of hands of like
+    /// strength: on the flop and the turn by k-means on the histograms of its river equity over
+    /// the runouts, on the river by k-means on its equity. Buckets are numbered from the weakest.
+    /// The file is <street>.pkb in --out, and is built again only when it was built with other
+    /// parameters, is damaged, or --force is given. The same parameters give the same file, byte
+    /// for byte, on any number of threads.
+    BuildBuckets(commands::build_buckets::Args),
 }
 
 fn main() -> ExitCode {
@@ -90,6 +99,7 @@ fn main() -> ExitCode {
         Command::Inspect(args) => commands::inspect::run(&args),
         Command::Compare(args) => commands::compare::run(&args),
         Command::Serve(args) => commands::serve::run(&args),
+        Command::BuildBuckets(args) => commands::build_buckets::run(&args),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

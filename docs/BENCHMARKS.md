@@ -666,3 +666,66 @@ The spot is `reference/ranges/a/BTN_vs_BB_SRP_recorded.toml` on Ks7d2c under `co
 | every other node: a decision, a deal or an end on a street already loaded | 2 to 4 ms |
 
 The whole test took 68 s.
+
+## The abstraction (M6)
+
+The card abstraction runs once per parameter set, so what matters is the time of a whole build of each street, recorded here as each part lands. The indexer, the river equity table, the histograms and the clustering are each timed on their own, on all 16 threads unless a row says otherwise.
+
+```bash
+cargo bench -p pk-core --bench indexer
+cargo test --release -p pk-abstraction -- --ignored --nocapture   # the whole tables, timed
+```
+
+| Date | Part | What was timed | Time | How |
+| --- | --- | --- | --- | --- |
+| 2026-12-01 | the hand indexer (#51) | `index` of a river hand, `HandIndexer::hold_em(5)`, one thread | 246 ns a hand | `--bench indexer`, 10,000 fixed hands |
+| 2026-12-01 | the hand indexer (#51) | `unindex` of a river index, one thread | 614 ns an index | the same |
+| 2026-12-01 | the river equity table (#52) | `RiverEquity::build`: 134,459 boards swept, 123,156,254 counts written | 5.1 s on 16 threads; 50.4 s on one | the slow test in `pk_abstraction::river`, `RAYON_NUM_THREADS=1` for one thread |
+| 2026-12-01 | the flop's histograms (#53) | `Histograms::flop`, 50 bins: 1,286,792 hands, 1.39 billion river lookups | 23.6 s on 16 threads | the slow test in `pk_abstraction::histograms` |
+| 2026-12-01 | the turn's histograms (#53) | `Histograms::turn`, 50 bins: 13,960,050 hands, 642 million river lookups | 11.4 s on 16 threads | the same |
+| 2026-12-01 | k-means on the flop (#54) | `cluster` on the flop's histograms, 50 bins, 200 clusters | seeding 1.3 s; 0.5 s an iteration, on 16 threads | a probe test, removed after; 30 iterations |
+| 2026-12-01 | k-means on the turn (#54) | the same on the turn's | seeding 11 s; 4.8 s an iteration | the same; 8 iterations |
+
+Of the 246 ns of `index`, about 150 go to the four suits' colex ranks, whose loops over each suit's cards branch on how many there are. Building with `popcnt` took `index` to 203 ns; the workspace does not set a target CPU, and nothing in M6 is changed for it. At these speeds the 1.39 billion lookups of the flop's histograms cost about 6 minutes on one thread, well under a minute on 16, so the indexer is left as it is until a whole build shows otherwise.
+
+Clustering converges slowly in its tail. On the flop, iteration 10 moved 31,419 of 1,286,792 hands and iteration 30 still 8,582, while the weighted mean distance to a centre fell only from 998.8 to 990.6, in the rows' units of runouts times bins: 0.0183 of equity as earth mover's distance. On the turn, iteration 8 moved 415,416 of 13,960,050 hands at 49.8, 0.0216 of equity. At 4.8 s an iteration, a hundred iterations on the turn take about 8 minutes, so the clustering is left as it is too.
+
+## The builds of the M6 gate
+
+The M6 gate ([#56](https://github.com/Ollienel777/poker-solver/issues/56)) asks that the same parameters and seed give the same tables, byte for byte, and that the bucket count and build time of each street be recorded. `the_gate_buckets_are_the_same_twice_and_pass_the_spot_checks`, in `crates/cli/tests/buckets.rs`, ran on 2026-12-01 in release, on the M6 branch: it built each street with `solver build-buckets` and its defaults (200 buckets, 50 bins, at most 100 iterations, seed 1), on all 16 threads and again on 8, and compared the two files' hashes and bytes. It took 27m 38s in all.
+
+```bash
+cargo test --release -p pk-cli --test buckets the_gate -- --ignored --nocapture
+```
+
+| Street | Hands | Buckets | Iterations | Mean distance to a centre | 16 threads | 8 threads | Peak resident memory | File | Hash, both runs |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| river | 123,156,254 | 200 | 8, converged | 0.00106 of equity | 5.5 s | 8.9 s | 505 MB | 246.3 MB | `6787e8d687caf6f1` |
+| flop | 1,286,792 | 200 | 100, not converged | 0.01825 | 1m 18s | 2m 14s | 389 MB | 2.6 MB | `aeaa2ce5f0cdaa3f` |
+| turn | 13,960,050 | 200 | 100, not converged | 0.02134 | 8m 30s | 14m 48s | 970 MB | 27.9 MB | `9bce939f311ec53b` |
+
+The mean distance is the earth mover's distance from a hand's histogram, or on the river its equity, to its bucket's centre, weighted by the hands as dealt. A build of each street earlier the same day, on 16 threads with the same parameters, wrote the same three hashes. The flop and the turn stop at the cap of 100 iterations with 655 and 29,977 hands still moving in the last, while the mean distance had stopped changing at the fifth decimal (for the turn, from iteration 98 on). The turn's time is almost all k-means: 12 s for its histograms, 17 s to seed and about 4.9 s an iteration.
+
+### The spot checks
+
+On the same run's files, every hand of each board read with its bucket and its exact mean equity against a random hand. Buckets are numbered from the weakest, 0 to 199.
+
+| Board | Hands | Buckets | Equity |
+| --- | --- | --- | --- |
+| flop Ks7d2c | the nine sets: KK, 77, 22 | all 199 | 0.967 to 0.983 |
+| flop Ks7d2c | two pair, K7 and K2, all 18 combos | 198 | 0.928 to 0.947 |
+| flop Ks7d2c | bottom two pair, 72, all 9 combos | 195 | 0.887 to 0.892 |
+| flop Ks7d2c | overpair AA and top pair top kicker AK, all 18 combos | 194 | 0.887 to 0.903 |
+| turn Ks7d2c9h | the sets KK, 99, 77 | 199 | 0.974 to 0.983 |
+| turn Ks7d2c9h | the set 22 | 198 | 0.970 |
+| river Ks7d2c9h3s | the sets 22, 33, 77, 99, KK | 196, 197, 198, 198, 199 | 0.988 to 1, KK the nuts |
+| flop Ks7s2d | the nut flush draws As3s to As9s, no pair | 166 | 0.669 to 0.694 |
+| flop Ks7s2d | AsTs, AsJs, AsQs: the draw with overcards and a gutshot | 175 | 0.705 to 0.718 |
+| flop Ks7s2d | the 109 made hands without a flush draw at 0.659 to 0.728 | 168, 170, 171, 174, 176, 178 | |
+| turn Ks7s2d9h | As3s, As4s, As5s | 110 | 0.525 to 0.528 |
+| turn Ks7s2d9h | As6s, As8s | 118 | 0.531 to 0.552 |
+| turn Ks7s2d9h | AsTs, AsJs, AsQs | 136 | 0.569 to 0.585 |
+| turn Ks7s2d9h | the 62 made hands without a flush draw at 0.515 to 0.595 | 114, 119, 124 | |
+
+The sets share a bucket or adjacent ones on the flop and the turn. On the river, where a bucket is a band of equity, they rise with their rank and the nuts are in the top bucket. Each bucket that holds a nut flush draw holds no other hand of its board without a flush draw, so the draws sit apart from the made hands of the same mean equity, whose histograms are of another shape. The draws split by what else they hold: on the flop the overcards and gutshot of AsTs to AsQs, on the turn their kickers and the straight cards among their outs. The test asserts each of these: sets within one bucket of each other on the flop and the turn, the river's order and its nuts, and no hand without a flush draw in a draw's bucket.
+

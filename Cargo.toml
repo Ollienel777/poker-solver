@@ -12,6 +12,8 @@ publish = false
 anyhow = "1"
 # The command line's arguments, parsed from structs that derive them; in `pk-cli` only.
 clap = { version = "4", features = ["derive"] }
+# Bucket files, mapped into memory rather than read; in `pk-abstraction` only.
+memmap2 = "0.9"
 rand_chacha = "0.10"
 # Threads for the postflop walks, which run a chance node's children in parallel.
 rayon = "1"

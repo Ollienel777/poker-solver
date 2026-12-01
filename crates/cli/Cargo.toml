@@ -12,9 +12,11 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+pk-abstraction = { path = "../abstraction" }
 pk-core = { path = "../core" }
 pk-game = { path = "../game" }
 pk-postflop = { path = "../postflop" }
+rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tiny_http.workspace = true
