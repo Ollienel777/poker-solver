@@ -36,22 +36,18 @@
 //!   hands by strength, with card removal corrected by inclusion and exclusion over the cards each
 //!   hand holds.
 
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU16, Ordering};
 
 use pk_core::{CardSet, Combo, HandIndexer, HandRank, NUM_CARDS, evaluate};
 use rayon::prelude::*;
 
-use crate::Progress;
+use crate::{Progress, Reporter};
 
 /// The hands an opponent can hold on a river, given a hand: two of the 45 cards left.
 pub const OPPONENT_HANDS: u16 = 990;
 
 /// The count that stands for an equity of 1: `2 × wins + ties` against every opponent hand.
 pub const EQUITY_SCALE: u16 = 2 * OPPONENT_HANDS;
-
-/// How many boards of the table's build go by between two reports of progress.
-const REPORT_EVERY: u64 = 1_000;
 
 /// Each hand of a five-card board, in combo order, with its `2 × wins + ties` against the 990
 /// hands it can meet there.
@@ -113,8 +109,7 @@ pub struct RiverEquity {
 
 impl RiverEquity {
     /// Builds the table, sweeping every board of five cards up to suit relabelling on the
-    /// current rayon pool. `progress` hears of the boards done, in increasing order, every 1,000
-    /// boards and at the end.
+    /// current rayon pool. `progress` hears of the boards done, in increasing order.
     pub fn build(progress: &(dyn Fn(Progress) + Sync)) -> RiverEquity {
         let hands = HandIndexer::hold_em(5);
         let boards = HandIndexer::new(&[5]);
@@ -122,25 +117,16 @@ impl RiverEquity {
         let table: Vec<AtomicU16> = (0..hands.size(1))
             .map(|_| AtomicU16::new(u16::MAX))
             .collect();
-        let done = AtomicU64::new(0);
-        let reported = Mutex::new(0);
+        let reporter = Reporter::new(total, |boards| {
+            progress(Progress::RiverEquity { boards, total })
+        });
         (0..total).into_par_iter().for_each(|board| {
             let board = boards.unindex(0, board)[0];
             for (combo, count) in board_equities(board) {
                 let index = hands.index(&[combo.cards(), board]);
                 table[index as usize].store(count, Ordering::Relaxed);
             }
-            let finished = done.fetch_add(1, Ordering::Relaxed) + 1;
-            if finished.is_multiple_of(REPORT_EVERY) || finished == total {
-                let mut reported = reported.lock().expect("no report panics");
-                if finished > *reported {
-                    *reported = finished;
-                    progress(Progress::RiverEquity {
-                        boards: finished,
-                        total,
-                    });
-                }
-            }
+            reporter.add(1);
         });
 
         let counts: Vec<u16> = table.into_iter().map(AtomicU16::into_inner).collect();
