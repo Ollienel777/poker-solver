@@ -148,4 +148,5 @@ crates/
   cli/          pk-cli          the `solver` binary
 configs/        a.toml … d.toml
 reference/      hand-recorded ranges, test spots, reference solutions
+study/          hand-written cheat sheets for the table (estimates, not solver output)
 ```

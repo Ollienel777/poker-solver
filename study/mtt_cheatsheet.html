@@ -1,0 +1,775 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>8-Max MTT Cheat Sheet: Regular, Bounty, PKO (pre-ITM)</title>
+<style>
+  :root {
+    --bg: #14161a; --panel: #1c1f25; --text: #e6e8ec; --muted: #8b919c; --line: #2a2e36;
+    --fold: #23262d; --foldtext: #5b616b; --hl: #ffffff;
+    --p0: #b3202c; --p1: #e0592a; --p2: #e9a23b; --p3: #c9b23a; --p4: #4fa36a; --p5: #3d7fc4; --p6: #8a5cc7;
+    --raise: #3d9a6a; --limp: #3d8fd1; --val: #c0303c; --light: #e98a3a; --call: #3d8fd1; --open: #6b7280;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width: 1600px; margin: 0 auto; padding: 14px 18px; }
+  header { display: flex; flex-wrap: wrap; gap: 10px 24px; align-items: baseline; margin-bottom: 8px; }
+  h1 { font-size: 18px; margin: 0; font-weight: 650; }
+  h3 { font-size: 13px; margin: 16px 0 8px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; font-weight: 650; }
+  .sub { color: var(--muted); font-size: 12.5px; }
+  .bar { display: flex; gap: 10px 12px; align-items: center; margin: 6px 0 10px; flex-wrap: wrap; }
+  .lbl { color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; margin-right: -4px; }
+  .tabs, .seg { display: flex; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 3px; gap: 2px; flex-wrap: wrap; }
+  .tabs button, .seg button { background: none; border: 0; color: var(--muted); padding: 6px 11px; border-radius: 6px; font: inherit; font-weight: 600; cursor: pointer; }
+  .tabs button.on, .seg button.on { background: #2d323b; color: var(--text); }
+  input[type=text], input[type=number] { background: var(--panel); border: 1px solid var(--line); color: var(--text); padding: 6px 9px; border-radius: 6px; font-size: 14px; }
+  input[type=number] { width: 72px; }
+  #q { width: 105px; font-size: 15px; }
+  input:focus { outline: 1px solid var(--p5); }
+  input[type=range] { width: 260px; accent-color: #3d7fc4; }
+  .stackval { font-size: 20px; font-weight: 700; min-width: 70px; display: inline-block; }
+  .pill { background: #2d323b; border-radius: 6px; padding: 4px 9px; font-size: 12.5px; }
+  .pill b { color: #fff; }
+  #result { font-size: 14px; }
+  .keys { color: var(--muted); font-size: 11.5px; margin-left: auto; }
+  kbd { background: #2d323b; border: 1px solid #3a3f49; border-radius: 4px; padding: 0 5px; font: 11px ui-monospace, monospace; color: var(--text); }
+  .tag { display: inline-block; padding: 1px 7px; border-radius: 4px; margin: 1px 4px 1px 0; font-size: 12.5px; font-weight: 600; }
+  .yes { background: var(--raise); color: #fff; } .no { background: var(--fold); color: var(--foldtext); }
+  .t-val { background: var(--val); color: #fff; } .t-light { background: var(--light); color: #fff; } .t-call { background: var(--call); color: #fff; }
+  .grids { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 11px; }
+  .card h2 { margin: 0 0 2px; font-size: 14px; font-weight: 650; }
+  .card .meta { color: var(--muted); font-size: 12px; margin-bottom: 7px; max-width: 380px; }
+  .grid { display: grid; grid-template-columns: repeat(13, var(--cs)); grid-auto-rows: var(--cs); gap: 2px; }
+  .main { --cs: clamp(24px, 2.75vw, 40px); }
+  .side { --cs: clamp(20px, 2.05vw, 30px); }
+  .resp { --cs: clamp(17px, 1.42vw, 24px); }
+  .cell { display: flex; align-items: center; justify-content: center; border-radius: 3px; font-size: calc(var(--cs) * 0.33); font-weight: 600; cursor: pointer; user-select: none; color: #fff; background: var(--fold); }
+  .cell.f { color: var(--foldtext); }
+  .cell.hl { outline: 2px solid var(--hl); outline-offset: -1px; z-index: 1; }
+  .legend { display: grid; grid-template-columns: auto auto auto; gap: 4px 14px; font-size: 12.5px; margin-top: 10px; align-items: center; }
+  .legend .h { color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; }
+  .sw { width: 14px; height: 14px; border-radius: 3px; display: inline-block; vertical-align: -2px; margin-right: 6px; }
+  .keyrow { display: flex; gap: 16px; font-size: 12.5px; color: var(--muted); flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+  .notes { color: var(--muted); font-size: 12.5px; margin-top: 14px; max-width: 1150px; padding-left: 18px; }
+  .notes li { margin: 3px 0; } .notes b { color: var(--text); }
+  .banner { background: #2a2330; border: 1px solid #4a3a55; color: #e6dcf0; border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; font-size: 13px; }
+  .hidden { display: none !important; }
+  .list { margin: 6px 0 0; padding-left: 18px; font-size: 13px; } .list li { margin: 5px 0; }
+  .t { border-collapse: collapse; font-size: 13px; }
+  .t td, .t th { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+  .t th { color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; font-weight: 600; }
+  .t tr:last-child td { border-bottom: 0; } .t td.n { white-space: nowrap; } .t .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .full { width: 100%; }
+  .row2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 14px; }
+  .big { font-size: 30px; font-weight: 700; line-height: 1.1; }
+  .calc label { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 7px 0; font-size: 13px; }
+  body.reg .ko-only { display: none !important; }
+  body:not(.pko) .pko-only { display: none !important; }
+  .spin { color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body class="reg">
+<div class="wrap">
+  <header>
+    <h1>8-Max MTT Cheat Sheet</h1>
+    <span class="sub">Pre-ITM · SB 0.5 / BB 1 / BB ante 1 (2.5bb dead preflop) · 50% bounty: Bounty = fixed, PKO = ½ cash, ½ onto your head</span>
+  </header>
+
+  <div class="bar">
+    <span class="lbl">Format</span>
+    <div class="seg" id="fmt"><button data-v="reg" class="on">Regular</button><button data-v="ko">Bounty</button><button data-v="pko">PKO</button></div>
+    <span class="lbl">Structure</span>
+    <div class="seg" id="struct"><button data-v="normal" class="on">Normal</button><button data-v="turbo">Turbo</button><button data-v="hyper">Hyper</button></div>
+    <span class="lbl">Stage</span>
+    <div class="seg" id="stage"><button data-v="early" class="on">Early</button><button data-v="mid">Middle</button><button data-v="late">Late</button><button data-v="bubble">Near bubble</button></div>
+  </div>
+  <div class="bar">
+    <span class="lbl">Effective stack</span>
+    <input type="range" id="stack" min="5" max="100" step="1" value="25">
+    <span class="stackval" id="stackv">25bb</span>
+    <span class="pill" id="bucket"></span>
+    <span class="ko-only lbl" style="margin-left:10px;">Starting stack is now</span>
+    <span class="ko-only"><input type="number" id="startbb" value="20" min="1" step="1"> bb</span>
+    <span class="ko-only lbl">Field left</span>
+    <span class="ko-only"><input type="number" id="fieldleft" value="85" min="1" max="100" step="5">%</span>
+    <span class="pko-only lbl">Their bounty</span>
+    <span class="pko-only"><input type="number" id="mult" value="1" min="0.5" step="0.5"> × starting</span>
+    <span class="pill" id="riskpill"></span>
+  </div>
+
+  <div class="bar">
+    <div class="tabs" id="tabs">
+      <button data-tab="rfi" class="on">RFI</button>
+      <button data-tab="vs">vs Open</button>
+      <button data-tab="pf">Push / Fold</button>
+      <button data-tab="calc">Bounty Calc</button>
+      <button data-tab="notes">Notes</button>
+    </div>
+    <div class="seg hidden" id="openers"></div>
+    <input type="text" id="q" placeholder="e.g. KTo" autocomplete="off" spellcheck="false">
+    <span id="result" class="sub">Type a hand or click a cell</span>
+    <span class="keys"><kbd>[</kbd> <kbd>]</kbd> tabs · <kbd>←</kbd> <kbd>→</kbd> opener · <kbd>-</kbd> <kbd>=</kbd> stack ±1 · type a hand · <kbd>Esc</kbd> clear</span>
+  </div>
+
+  <!-- RFI -->
+  <section id="tab-rfi">
+    <div class="banner hidden" id="rfi-banner">Under 20bb most of your opens should be shoves. Use the <b>Push / Fold</b> tab. The raise ranges below are the 20–30bb ones, for when you'd rather min-raise.</div>
+    <div class="grids">
+      <div class="card">
+        <h2 id="rfi-title">UTG to BTN, colored by earliest open seat</h2>
+        <div class="meta">Each range contains all earlier ones. A colored hand opens from that seat and every later seat.<br><span id="rfi-adj"></span></div>
+        <div id="g-main" class="grid main"></div>
+        <div class="legend" id="legend"></div>
+      </div>
+      <div class="card">
+        <h2>SB: folded to you, vs BB</h2>
+        <div class="meta" id="m-sb"></div>
+        <div id="g-sb" class="grid side"></div>
+        <div class="keyrow" style="margin:8px 0 0;"><span><span class="sw" style="background:var(--raise)"></span>Raise</span><span><span class="sw" style="background:var(--limp)"></span>Limp</span><span><span class="sw" style="background:var(--fold)"></span>Fold</span></div>
+      </div>
+    </div>
+    <ul class="notes">
+      <li>Chip-EV baselines for 8-max with a BB ante, built from theory rather than solver output. They don't change much between formats; bounties mostly change how you <b>call</b>, not how you open.</li>
+      <li class="ko-only"><b>Bounty formats:</b> open a bit wider when the players left to act are short and you cover them, since they'll shove into you and you get paid the bounty when you win. Open a bit tighter when a big stack who covers you is behind.</li>
+      <li><b>SB strategy:</b> solvers limp a lot from the SB in ante games. At 20bb GTO Wizard plays about 85% of hands from the SB: roughly 30% raise or jam and 55% limp. The charts follow that. Folding the blue limps instead is simpler but gives up a fair amount.</li>
+      <li><b>At 20–25bb</b>, the BTN and SB shove some hands instead of min-raising: small pairs (22–44), A2s–A4s and weak offsuit aces. Those hands play badly against a 3-bet jam.</li>
+      <li>Suited hands above the diagonal, offsuit below, pairs on the diagonal.</li>
+    </ul>
+  </section>
+
+  <!-- VS OPEN -->
+  <section id="tab-vs" class="hidden">
+    <div class="keyrow" id="vs-key"></div>
+    <div class="grids" id="vs-grids"></div>
+    <ul class="notes">
+      <li><b>30bb+:</b> 3-bet to about 3x the open in position and 3.5–4x out of position. <b>Under 30bb:</b> 3-bets become all-in jams. Small 3-bets at these depths leave you pot-committed anyway.</li>
+      <li><b>The BB defends very wide.</b> Against a 2x open it calls 1bb to win 4.5bb (18% equity needed), so at 20bb it continues with about 74% of hands against UTG and 88% against the BTN. Those targets were checked against GTO Wizard's 8-max MTT solutions; the 30bb+ targets (52–72%) are estimates.</li>
+      <li><b>Tournaments have no pot rake,</b> so flatting is much more viable than in the cash game.</li>
+      <li><b>Cold callers before the BTN</b> (UTG+1 to CO): use the IP charts but drop the weakest third of the calls (small suited connectors, weak suited Kx/Qx), since more players are left behind you.</li>
+      <li class="ko-only"><b>Bounty formats:</b> call opens and 3-bet jam more loosely when you cover the opener, especially if they're short. When the opener covers you, play close to the Regular charts.</li>
+      <li><b>Facing a 3-bet after you open</b> (not charted): at 40bb+ continue about 40–50% of your opens. At 20–30bb against a jam, call roughly 88+, AJs+, AQo+ from early position and 66+, ATs+, AJo+, KQs from late position. Widen those a lot in bounty formats when you cover.</li>
+    </ul>
+  </section>
+
+  <!-- PUSH / FOLD -->
+  <section id="tab-pf" class="hidden">
+    <div class="banner hidden" id="pf-banner"></div>
+    <div class="keyrow"><span class="lbl">View</span><div class="seg" id="pf-view"><button data-v="auto" class="on">Auto</button><button data-v="combined">Combined</button><button data-v="seat">By seat</button></div><span id="pf-info" class="keyrow" style="margin:0"></span></div>
+    <div class="grids" id="pf-seat"></div>
+    <div class="grids" id="pf-combined">
+      <div class="card">
+        <h2>Shove when folded to you</h2>
+        <div class="meta" id="pf-push-meta">Colored by earliest seat. The hand shoves from that seat and every later seat.</div>
+        <div id="g-push" class="grid main"></div>
+        <div class="legend" id="pf-push-legend"></div>
+      </div>
+      <div class="card">
+        <h2>BB: call a shove from…</h2>
+        <div class="meta">Colored by the earliest shover the BB calls. Calls against that seat and every later seat.</div>
+        <div id="g-call" class="grid main"></div>
+        <div class="legend" id="pf-call-legend"></div>
+      </div>
+      <div class="card">
+        <h2>SB: call a BTN shove</h2>
+        <div class="meta" id="pf-sbcall-meta"></div>
+        <div id="g-sbcall" class="grid side"></div>
+      </div>
+    </div>
+    <ul class="notes">
+      <li><b>Computed, not estimated:</b> Nash equilibrium for 8-max with a BB ante, solved live in your browser for the stack you pick. It assumes everyone left has the same stack and nobody overcalls.</li>
+      <li><b>Checked against GTO Wizard at 10bb:</b> they play UTG 16.9% (12.5% shove + 4.4% min-raise), BTN 39.1% (33.5% + 5.6%), SB 77.5% (49% shove + 27% limp), and the BB calls a BTN shove 30.8%. This chart gives 16.1%, 41.5%, 72.5% and 34.5%. The totals match; the difference is that their solver also min-raises premium hands and limps from the SB, which a shove-or-fold model can't do.</li>
+      <li><b>Risk premium</b> (from Stage and Structure) means you need that much extra equity to get all-in. It tightens calls more than shoves; shoves can even widen slightly, since callers tighten too.</li>
+      <li class="ko-only"><b>Bounty</b> is added to the pot whenever the player who wins the all-in covers the other. Use the toggles above the charts to turn it off for spots where you don't cover. Covering stacks call far wider, and short stacks should shove a little tighter into them because they get called so often.</li>
+      <li>These are equilibrium ranges. Against players who fold too much to shoves, shove wider. Against players who call too wide, shove tighter and more value-heavy.</li>
+    </ul>
+  </section>
+
+  <!-- BOUNTY CALC -->
+  <section id="tab-calc" class="hidden">
+    <div class="row2">
+      <div class="card calc">
+        <h2>Calling an all-in</h2>
+        <div class="meta">Required equity, with and without the bounty</div>
+        <label>Pot before your call (bb, incl. their shove) <input type="number" id="c-pot" value="13.5" step="0.5"></label>
+        <label>Amount you need to call (bb) <input type="number" id="c-call" value="10" step="0.5"></label>
+        <label class="ko-only">You cover them <input type="checkbox" id="c-cover" checked></label>
+        <label class="ko-only">Bounty value (bb) <span><input type="number" id="c-bounty" step="0.5"> <span class="sub" id="c-bounty-auto"></span></span></label>
+        <label>Risk premium (%) <input type="number" id="c-rp" step="0.5"></label>
+        <div style="display:flex; gap:30px; margin-top:12px;">
+          <div><div class="big" id="c-req0">--</div><div class="sub">needed, no bounty</div></div>
+          <div class="ko-only"><div class="big" id="c-req1" style="color:#7fd1a0">--</div><div class="sub">needed, with bounty</div></div>
+        </div>
+        <div class="sub" style="margin-top:10px;" id="c-explain"></div>
+      </div>
+      <div class="card">
+        <h2>How much is a bounty worth in chips?</h2>
+        <table class="t full">
+          <thead><tr><th>Format</th><th>Bounty you win</th><th>Worth in chips</th></tr></thead>
+          <tbody>
+            <tr><td class="n"><b>Regular</b></td><td>None</td><td>0</td></tr>
+            <tr><td class="n"><b>Bounty (50%)</b></td><td>Fixed: ½ buy-in, all cash</td><td><b>0.5 starting stacks</b> at the start, rising to ~0.87 when 15% of the field is left</td></tr>
+            <tr><td class="n"><b>PKO (50%)</b></td><td>Half of their bounty as cash, half onto your head</td><td><b>~0.3 × their bounty multiple</b> at the start, ~0.43× when 15% is left</td></tr>
+          </tbody>
+        </table>
+        <ul class="list">
+          <li><b>Why:</b> your chips are worth your share of the prize pool <i>and</i> your share of all the bounties still to be won, since a stack is what lets you knock people out. At the start that's a full buy-in per starting stack, so a half-buy-in bounty is worth half a starting stack. As bounties get collected, chips are worth less and each bounty is worth relatively more.</li>
+          <li><b>PKO:</b> only the cash half comes to you now (a quarter of a buy-in for a starting bounty). The half added to your own head only pays if you win, so it's counted at 20%. Bounties also grow as the field shrinks: the average remaining player's bounty is about √(1 ÷ field left) times the starting one, so 2× when a quarter of the field is left. Set "Their bounty" accordingly.</li>
+          <li><b>Field left</b> follows the Stage setting (85%, 45%, 25%, 15%) unless you type your own.</li>
+          <li><b>Convert to big blinds:</b> bounty (bb) = worth × starting stack in current big blinds. That's why starting stack matters here and nowhere else: early in a Bounty tournament, a starting stack of 30bb at the current level makes a bounty worth about 15bb.</li>
+          <li><b>The bounty only counts when you cover.</b> If they cover you, you can't win their bounty in this hand, so use the no-bounty number.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="card" style="margin-top:14px;">
+      <h2>Quick reference: equity needed to call a shove from the BB</h2>
+      <div class="meta" style="max-width:none;" id="ref-meta"></div>
+      <table class="t" id="ref-table"></table>
+    </div>
+  </section>
+
+  <!-- NOTES -->
+  <section id="tab-notes" class="hidden">
+    <div class="row2">
+      <div class="card">
+        <h2>Does starting stack matter?</h2>
+        <ul class="list">
+          <li><b>For decisions, no.</b> What matters is your effective stack in big blinds right now (the smaller of your stack and your opponent's). A 250bb starting stack just means you spend longer in the deep-stack charts.</li>
+          <li><b>For bounties, yes.</b> The bounty is worth a set fraction of a starting stack (0.5 at the start of a Bounty tournament), so it's worth more big blinds when the starting stack is big relative to the current blinds. Set "Starting stack is now" to the starting chips ÷ current big blind.</li>
+          <li><b>Deeper starts favour skill:</b> more postflop play and more time before the blinds force you into push/fold.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h2>Do blind structures matter?</h2>
+        <ul class="list">
+          <li><b>Hand by hand, barely.</b> The right play at 25bb is the same in a turbo and a slow tournament.</li>
+          <li><b>What changes is how often you're at each depth.</b> Turbos and hypers get you to the 10–25bb push/fold zone quickly, so the Push / Fold and rejam charts matter more there.</li>
+          <li><b>Faster structures justify taking thinner edges.</b> Your skill edge over future levels is smaller, so passing up a small +EV flip to wait for a better spot is worth less. That's why Turbo and Hyper lower the risk premium here (to 70% and 40% of normal), from the first level onward.</li>
+          <li><b>Slower structures</b> reward patience: avoid marginal all-ins early when you'd have plenty of deep-stacked play ahead.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h2>Stage and ICM before the money</h2>
+        <ul class="list">
+          <li><b>Early:</b> chip EV is close to correct. In a normal-speed tournament there's still a small 1% premium, because a skilled player gives up future edge by busting on a coin flip.</li>
+          <li><b>Middle / late:</b> busting starts costing more than doubling up gains. Need a little extra equity to get all-in (1–3%). Calls tighten more than shoves.</li>
+          <li><b>Near the bubble:</b> the effect is much bigger (5–8% in regular tournaments). Short stacks fold almost everything to big stacks' shoves; big stacks should open and shove very wide against medium stacks.</li>
+          <li><b>Bounty formats:</b> half the prize money is in bounties, so the bubble matters roughly half as much. The risk premium is halved here.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h2>Format adjustments</h2>
+        <table class="t full">
+          <thead><tr><th>Format</th><th>Key adjustments</th></tr></thead>
+          <tbody>
+            <tr><td class="n"><b>Regular</b></td><td>Play the charts. Respect ICM as the bubble nears. Avoid marginal stack-offs early.</td></tr>
+            <tr><td class="n"><b>Bounty</b></td><td>Bounties are biggest early, relative to stacks. Call all-ins much wider when you cover. Isolate short stacks. The bounty never grows, so early knockouts are the most valuable.</td></tr>
+            <tr><td class="n"><b>PKO</b></td><td>Early bounties are worth less than in Bounty (about 0.3 vs 0.5 starting stacks), but they grow. Target players with big bounties on their heads. Late in the tournament, big bounties can make almost any call correct when you cover.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <ul class="notes">
+      <li><b>How the controls change the charts:</b> Push/Fold is re-solved with the risk premium and bounty. RFI folds the weakest ~1.2% of each range per 1% of risk premium. vs Open shifts the equity each hand needs against the opener's range: risk premium raises it (light 3-bets go first, then the weakest calls), a bounty you can win lowers it. Yellow numbers on vs Open show the change in 3-bet / call %. The RFI and vs Open adjustments are rules of thumb, not solved.</li>
+      <li>All charts are pre-ITM baselines. Push/fold is solved exactly for the model; the deeper-stack charts are reasoned estimates. Check key spots against a solver if you have one.</li>
+    </ul>
+  </section>
+</div>
+
+<script>
+const R = "AKQJT98765432";
+const SEATS = ["UTG", "UTG+1", "LJ", "HJ", "CO", "BTN", "SB", "BB"];
+const COLORS = ["var(--p0)", "var(--p1)", "var(--p2)", "var(--p3)", "var(--p4)", "var(--p5)", "var(--p6)"];
+
+/* ========= equity matrix (169x169, from 20k-sample Monte Carlo) ========= */
+const EQS = "DWO9OBO8O0OMOGOHOIO1O6O9OFPXMQN4N0MWMZNCN6N1NDNDNGNKPPO6MNMJMBMMMXNAN2N5NCNFNGPLO2NOMLLZM0MMMTN8N7N7NBNCPHO1NJN2MELOLXM8MNN1N4NAN9Q2O5NIN3MUMFLJLXMAMUN9NCNCQ0OKNZNIN0MKMALHLTMDMWN8N6PWO8O9NUNHN7MRMBLDM2MEMVNDPXOHOCO6NTNIMXMIMFLNLXMFMXPIOHOCO6O8NVNEMZMKMJLUMDMSPNOGOGOCO6OENZNHN0N2MPMNMYPUONOMOIOEOGOBO1NKNHNMMRN2PUOTOOOJOEOEOFOFO0O3O3O6MY3JDWJQJMJQJRJSJPJRJDJHJKJPEL9GJUJTJOK9K4K2K9K5KIKGKNKZL1CWHRHIHWI0IDIDIBIKIEISKTL1IMCPH4HOHSI3I5I7IEILIFKQKXIAI1CSHHHCHMHUI7I8IEIQKVLFIOIBI0DBHKHAHMHUI8IFIJKWLFIZIMI5IAD3H5H9HGI2IDIKKQLCJ5IZIJI8HZDAGZHCHGHWI8KSLAJ4IXISIIHZHVDBGYHGHSI8KKLFJ9J8J4IUIEI2HRDGH3HHHQKFLGJ7J8IYJ5IQIFI3HUDIHFHRKQLPJDJAJBJ6J2ITIHI5IEDTHTKWLUJIJCJBJ5J2J6IWIHINIODW3H82DWJUJNJIJGJNJOJ7JFJFJK868VJSH6H2HDHSHJHFHGHLHSHWEKKT9JJLJBJPJZK3K7K4K9KDKKKWHZKJCPH9HPHRICIDI7IFILIIKSHXKEI2CHH6HEHPI2IIIEIKIJKUI5KVICI6D3H6HFHOHWI3ICIAKLILKYIOI9HXD3H2HEHIHXI9IBKQIGLDJ0IQI6I0DGH5HBHPI7IFKQIDLBJ7IVIGI4HXDBGXHAHOHZKEICLGJ9JBIYIEI7HQDEH2HJHRKKIJLIJBJ7J0IUIJI6HSDMHKHXKSIHLOJIJJJ5J3IVIDI7IGDOI3KKISLUJLJFJDJ6J6IRIMIQIUDY3K867YDWJEJJJFJ5JGJ0J4J8JF8D90G5JRH6HJHPHOHMHNHLHTHV8KH38YJBGTH8HHHQHJHMHNHRHVEOKXKK9NIWJOJFJVK9K3KCKIKLKLHZHJK5CMHAHHHSI0IHIEIIIPKMIAHWKQI3D2H3HKHPI9IBICILKIIIIHKOIDHUD5H6HCHMI1IFIFKHIBINKWIPICHWD7H9HJHSI5IDKOICIDL9J0IJI0HTDDGXHDHZI8K7IEICL8JEJ3IOI8HWDGH4HLHPK8IIIKLGJGJ4IWIJIDHSDRHMHXKJIIIMLFJHJ5J6IYIWI7IDDSHWKKIOIILRJGJAJ8JCIZIKIUIWE13S82858EDWJ5J7J2J7IQISIWJ28D97GDGJJPHPHWHOHOHTHWHVHX8CHB8WG1JCH9HHHOHFHQHSHUHX8QHCGW8TJ1H1H8HCHRHPHNHVHYEKKUKEK39SJ5J4JDJUK4K8K9KEKDIHI1HOKBD4H1HIHTI1IHIHINKAIQIFI2K9HWD0H5HGHTI2IFILK7IIIHI7KKIBHZDBH7HDHWIBIMK6IEICIFKTIJI7HUDCHDHJHSI0JZIOIGIJLGIZIOIBI4DOH7HKHUK0IJIJICLCJBIYISIAI3DQHPI0K2ININIPLHJAJ9J1INIFIADXI1K5IYIWILLOJGJFJ5IWIPINITE636818A898NDWIMIFIGI5I5I7IA8D8VFYG0G2JPHEHDHAH8H9HFHK8IGR91FOFNJAHHHHHCHEHEHHHM8MGSGD8TFLJ1GTH5H8H4HEHCHL90GPGBG58MINGNGVGZH8H9HMHGEJKUKMK5JO9GITIZJDJYKBKAKHJOI7I1HSHIJUCRGZH9HKI1IKIBJPI5I6HWHIKAHOCVGXHFHOI2IGJPI5I3I1HTKJI1HTCXGZHDHOI7J5I1I1I3I2KYIMIDHTD6H3HHHTJ9I2IDICI4LBIRINI2I4DNHIHYJ7I7I6HWI6LOJ4IZIJI9IFDLI1JHIBIII9IFLJJBJ5IWILIVIYDW3C808C8D8L96DWHTHTHCHIHMHP8H8XFRFVFTG6K5HGH8HEHLHEHJ8MGL8VFOFIG2JPHJHGHHHDH9HA8QGJGC8RFBFTJMH5H9HHHEHIHG8WGMG7G18UFGIVGZH7HCHDHFHG9LH5GSGEGF8WIPGPH0H3HHHLHHEKLAKTKHK2JW9BISIWJHJUKBKAJ2I6IBHXHMHDJOCRH2HBHVI8ILIVICI6I6HTHSK5HWD1H1HEHRI9IFI2I9I3I9I2KFI5HQD7H4HNHUIGI8I7I5I7IEKZIPIAHMDBHKI0ITIEIGIDI5I9LJJ2IPIEIBDSHZIOI9ICI6I4IHLLJEJ4IOIRIZDY3B83858N8Q9D9ZDWH7GRGSGSGW8K8XFPFSFUGCGOK3HDHIHHHAHN8MGK8YFHFIFSG4JZH7HDHFHHHG8XGTG991F6FOG2JMHAHKHHH9HG93GOG9FY8VFAFQJEGXHBHBHEHF9MH5GPGDG393FNIXGQHHHMHHHJAEHEH4GSGJGE99INGIGTH8HOHPELLCL9KOKBJYJQ9HIQJ5JPK6KHIAIDHZIBI0HNHHK1CNH4HIHQI8HTI5I1I3I9HWHPK3HQD3H4HFHUHRIBI3I7I4IGI1KSIFHTDDHDHQHUIBI8IAI9IFIAL6IIICIADJI0HUIBINIDIEIEIALRJ3ILIUJ2E33A81848C8L9C9ZALDWFQFRFZFZ8A8TFUFQFNG5GFGFK3HKHKHKHH8KGP8WFFFEFVG6GGK1HJH9HCHK8PGNG88SETFDFYG0JVHCHAHGHH94GDG0FP8YFDFMFZJQHFHCH7HM9RH0GNGEFY90FIFOJ8H0HGHFHFADH9GWGJGAG091FBJ2GUH6HGHHBDH6HEH4GMGJG890IMGOGTHEHREMLCL9KZKNKDJYJI9PIWJ6JTK9GPIAI8I7I0HUHIHBJWD2H6HGHUGPI9I7HYHZI7HZHVKAHSD7HEHRGVIAI6I7I5IAICI7KSIDIDDJI0GYIDI8I1I2I9IDIJL6IGIQINDR3R8F8L8S929NAGB1C2DWF4FHFL8N92G1G1FPGAGJGOGKK7HSHQI08UGT91FGFGFWGAGHGMK5HNHPHR93GTGA9AF7FMFYG3GEJZHKHOHS9FGGG6FR9BFCFKFTG7JXHKHIHMA9H5GQGJG199FGFQG2JOHTHPHQAPH9H3GOG9G99JFPFUJDHGHQHOBMH9H7GWGNGJG59HFLITH9HHHTCKHBH6HHGTGTGCG89MIPH1H6HEEKLALCL4L1KTK9JXJOA4J7JRK6G5IOIGIDI7IHI6I0HTK6D8HVIFG7IPINICIEIGIQIDI5KTIODLICGBISIKIHIFIMIGIKIGLDJ3J8DZ3M8B8D8O909NAAB0C1CODWELEN8L8YG0FOFTG1GFGJGHGPK3HTHT8VGS97FMFFFTG8GIGIGRK6HTHL94GSG898F3FNFSG7GGGLK7HQHO98GNG7FQ96F7FDFVG3GIJRHIHM9YGXGHGBG099F3FAFSGIJZHJHNAPHHGTGLGAFX9AFAFDG5JPHRHLBOH8H6H0GHGIFX97FJFZJEHIHSCPHEHBH0GTGGG7GC9IFTIYH4HID6HKHHHFHCH3GWGUGK9FIVGZHAEMLFLBLAL6L4KMKDK4JYA9JNK1FGIUIHIGI8IJIII8HTHMKSDXI7FDIOINIKI9IGIBIKIFI2LDJ2DS3J888D8K8W9LA6B0BTCBD7DWEL8C95FUFSFWG6GCGAGHGPGPK5HS8QGN94FEFEFVFVG6GHGMGSK4HP8WGRG894F2FKFVG2G8GOGQJXHR9DGHGAFU94F7FFFMG3GMGNJWHJ9ZH0GRG9FY9EF7FKFZGFGPK0HHALH7GSGHG4FT9BF2FHFRGAJUHIBMH4H6GUGLGDFT9EF9FPG2JTHNCIH7H3H0GUGJG2G59HFLG4J8HGD1HNHFHCH8H5GSGNGL9CFOJGH5DTHKHGH9HEHLH8H1GOGD9CJCHFEKLFLDL9L1L3L3KWKEKGKMAJK7FCILIKILI4I9ICIII7I1HSL8DK3D83888D8Q9IA3AWBTC7D5D7DW8D8VFZFQFSG4GCGBGHGLGRGUKA8HGQ90FNFFFXG2G8G6GHGHGMK48WGJG98UF2FMFOFTG6GHGLGSK299GIGAFW90F0FCFNG3GMGJGGK49WGWGNGBFW91FAFEFMG9GGGSK2ALH6GOGDG9G296F3F9FVGCGIJWB9GZH1GOGDGDFZ95F1FSG2G7JZCCH0H0GYGPGDG7FX9BFEFNG4JPD0HAHAH8H7H3GPGCG59HFJG0JRDPHHHJHFHAHDH5GUGFG89DFXJRDUHLHOHKHEHEHHH2GRGLGP9JJQELLFLHL9L7L2L8L6KNKOKZL6AJ1VD7JMJFJFJFJBJ8JIJ5J7JGJFDW86JGJGJEK0JUJVJUK2K3K4KEKMKNC5H1H2H9HLHOHIHOHRI0HZKKKUI6C0GHGXH3HFHHHUHMHRHRKGKLHSHOC3GGGPH1HEHLHMHMHPKLL6IFI2HKC9GSGOGYHBHRHKHNKHL3IFI1HRHMCGGFGNGWHAHPHJKEKYIWIJI4HCHICKG6GMH0HFHOKJKYINITIBHWHOHACLG8GNGWHEKBL8IUIGIRIHHVHDH7CNGCGUGXKDLDJ0IUILISIEHZHGH7CSGSH8KDLJJ6IVITIVIOIII1HSHWD0HAKJLIJ1IXJ6IWIPIUIBI4ICICD252ICIXISILIXIVIVIZIQIUINIXJMDWO2NTNMO8OMOHOHOHOLOPOUJXPEMPMSMRMWN0N9N9N4NDNDNFJTPAO1MSMBMFMHMTN2N1N9N8NFJLP4NYNFMJLXM4MHMRMYN4N2N7JUPNO1NFMZMHLRM1MDMPN0N5N6JWQ0O0NMN1MQMILQM0MAMQN8N6JTPXOENZNIN1MVMDLJM0MGMTN8JSPYO8OBNTNFN1MNMBLFLYMEMVJKPYOAO3O7NSNDMWMIMFLOLYMEJMQ0OIO6O7O6NXNGN3MKMKM1MOJRQ7OJOBODOBOEO1NKN2N8MQMNJXQ9OQOFOFOEOCOEO6NLNPNPMQ4O7Y80BNBFBUC1C3BYBRBSBYBT8C3QDWJLJGJKJUJUJNJNJQJRK183EM9XJKJRJQJXK1JXK6KCK9K9C2KRKVCWHIHWI7ICIKIIIJIWITC9KOKPIHCQHJHUHXI9IIIGINIVCJKTKTILIFD9HGHMHQI3I8IJIECNKULDIRIRI7DJHJHFHRI8IGIGCOKTL8J4J0IIIDDPHBHEHTI1IJCOKUL5JIJ2IMI7HVDOH4HII0I2CKKPL3JEJIIZIII9I3DMH2HKHVCNKULGJEJAJCJ2IRI5HZE0HLHVCNL2LFJLJIJ6JFIWIOIDIDE7I3CPL8LPJNJMJ9JBJIJ2INISIVE34S7ZAM81B9BSBXC0C2BRC4C0C28C3Z87DWJHJOJLJHJKJGJDJPJQB88G8VJRH3HEHNHXI0HRHUHVI780ELKS9TJ6JEJPJNK2JXK4KBKDC4KII1K9CVHJHTHZICIOINIPINCEKPI5KMICD2HDHMHXI6IEIFIKCTKLIGKXIII8DFHCHNHUI1IDIBCOKLIRKUIPI8I3DHH4HBHMI6IDCUKHIUL7JBINIIHWDRHEHKHRIFCUKJILL4JOIVILIEI9DRH3HKHUCSKLIPLDJIJ8J4INIAHSDZHMI0CUKSIWLJJHJ8JHIXITI3IEEBHYCQKWITLCJQJ7J3JGJ3IQIPIZEI4W84AQAM83BQBZBYC5C3BZBWC08E468C8BDWJ8J8J7J2J8J5J8JCBD8G8YGDJJHHHUI1HUHRHXHYI7B68RH290J9HAHHHJHTHPHTI5I587EMKTKG9ZJ1JHJGJSK1K1KDKFCOK7ICI2K7D3HLHLI2I4ILIIIOCSKFINI7KJIADIH6HPHUICICIJCSK9IWIKKIICI1DEH6HJHXI5ISCVKEIRIQKTILIDHVDSHAHHHXI2D1KBIPIOLAIWIPIBI3DXH8HLI1CQKEIYIPL9JHITIPIAI5DXHMI4D0K9IUIUL7J5J7J4ILIBIEE9HYCYKMIXIZLEJFJIJ8J2ITIVIQEC4T7JAFA9A383BMBGBNBIBRBMBO7S3K88848KDWIRIHIIIMIQIHIQB58H8WFUFUJRHGHLHHHLHJHTHNB58OGJ8XFOJ9H3HIHJHJHNHMHNAX8YGKGB8TIQH0H5HBHHHGHIHR8GEMKSKHK19GJ5J1J8JPK5K4K7C8JRI7HTHKK7CYH3HFHUI1IDIKCCJTIGI5HNK4HXD4H2HIHPI4IJCDJQIGICI0KJIAHRDAH4HGHTI9CFJJI4IDI8KMIQIAHUDLHDHBHRCCJRIBIGIBLCIVIQI9HXDQHQI2CDJUIDI8IDLFJAJ0IMI4IBDVHXCFJWIFIGIFLBJDJAJ1INITITE44G7OA0A39WAE7NB4BDB9BDBGBG7Y367Y878K91DWHUHVHOHYHUI0AV8H8NFOFGG1JNHFHKH8HHHBHGAK8OG88UFEFMJ6H5HCH6H4HHHFAP90G0FZ8QFIIZGVH2H9HAH9HDAZ9GGOGKG78TIMGOGQH0HCHCHD7SEMKSKBJTJJ9CISIWJFJMJXK9BXJ0I9HXHJHGJOCNH5HCHTI3IBBWIXI6I5HYHFK3HVCUH3HOHVI5C0IXI4I4I8HSK7I4HQDCGWHJHOC6IWI4I3I8I5KXIKI6HTDEHNHNC2IZI2IDHZIDL6IYIJIAIDDOI2CAJ1I9I8IAIALBJEIXIJIKIODV4M7QA9A4A4AFAC7PBDB4B9BIBH7X3B7Y8B8L9B9YDWH3H1H2H6H8B08F8PFEFCFVG6K0HDHAHBHFHDAV8VG58RF8FLG1JKHMHCHFHJHLAV8UFXFY8WFJFPJ3H5HGH7HGHDB49IGMGFG68WFMISGVH1HCHDHGB6ACGZGMGKG88ZIFGOGVH9HLHI80ELL6KQKCJVJN9LIRJ1JEJTK9C2I3I8I9HYHMHEJOD5H1HLI1I6BXI3I2HTI7HTHPK2HPD0GZHDHVC3I0I8I7HXI7HZKMI8HUDFHGHUC3I0I9IHI3I4IGL3ISI5IDDJHWC6I8IFIMI5I7IHLDJ8IOIRIQDZ4R7JADA6A4AIAKAF7PB8BBBBBB7Y3B85888Q9A9XAPDWG5GCG6G7AW8L8XFAFFFWG6GQJZHGHCHLHLAX8SG38VEXFLFUG2JWHCHHH8HHAQ90G3FN8RFAFKFYJHHCHDHFHABA9PGPG5G490FCFLJ4H7HGHFHDB8AHGYGLG7G796FRIRGZH6HLHMB3BBH8GWGMGFG997IJGNGWHAHJ7VEKL1L0KLK7K2JL9PINJ4JLJXC4H3I8I5I4I0HSHAJRCXH2HJHUC6H2IEI4I7IAHYHTK9HYD7HFHUC7GYI9I3I1I6ICI1KII8I9DCHWCHH8IDI9I6I4IGICL6IHIOIKDZ4F7NACA59ZAKAEAAA87LB3B3B77Q3B858C8K96A4ARBNDWFFFGFJAY8J8RFKFGFOG3GGGOK0HOHLHJAU8QG98UF4FFFUG4GJJXHKHPHJAW93FZFT8PF1FIFMG2JPHEHAH9B99OGNG6FR93FDFIFQJJHHHBHEB0AHGTGQG3G49BFHFPJ4H5HOHIB6BCHCH3GIGGG89BFFIUGYH8HUBAC6HCHEH0GOGMGE99IHGUH6HE7WELL0KWKXKLKDJTJN9TIOJ3JIBTG7IDIAI4I5I3HJHCJUD9HLI1BMGAIFI6HZI4IJHWHVKAI9DEI2C1G9ICI6I4IDIEI8I8KKIOIWDR4F7AA7A79WAJA7ABA8A07PB3B17P37828F8N929UAQBGCDDWEOETAP8C8QFDFBFNG1GFGFGLJWHCHIAW8OG28OF2FBFQG3GKGJJUHOHKAW90G6FQ8YF0FNFOG2GKJNHCHHB49JGKG6FM8UF9FHFXG1JRH7HBB3ANGVGHGDFV90F8FKFYJEHOHHB1B5H6GVGPG3G096FFFMJ6H7HFB8C7H3H0GTGIG9G796FJIUGYH8ARD8GZH8H2GQGMGDG698IAGNGX7YEKL5L4KVKRKKK7JZJM9TJ2JTBPFIIAIAI9I1IBHZHOHKKFD2HYBTFMIEIHI7ICI8I8I7HUKRIODM4C7CA09Z9XADAEAIA8A29Z7NAY7O3381838K9B9YAMBMCCD4DWEOAM8A8NFHF5FHFWGAG5GBGFK2HGAK8FG18HF5FDFTFVGCGCG4JYHFAI93G4FL8PF0FBFOG3GBGCJVHFAZ9QGJG3FS8WF6FCFNG1G7JQHGB5AAGQG9G5FU8SEZFFFNG0JVHEB2B7H1GQGLG2FT90F7FMFVJCHFB5C8H2H7GMGFG5G292FDFPJ3H8AOD1H9H1H5GZGKGFG993FJIUGYAODQHCHBH2H7GVGNGEGA9BIWH27VELL8L1L5KZKVKOKCJWJY9ZJLBSFGI9I8IBI1I7ICHWHSHUKQDI48759W9X9VA8A9A5AB9S9ZA07I7E2Y7R828G929SAKBLC9CZD4DWAQ818MFBF9FNFYG5G7GDGCGHK6AJ8BFY8NEZFDFOFTG6G9G7GEJZAM8NG4FN8JFAF5FFFUG9G4GFJTB29IG7G4FT8TF7FAFIFZGBG8JWAZACGQGFG4FU8XEWFDFOG1GEJQARB2H4GKG7G4FV8VERFEFKFZJOARC7H0H5GTGEG0FO8ZF6FIFXJHAHD0H8GVH0GNGGG3G197FEFNJAARDPH5H2H0GYGRGCGAFZ9CFLJ8AODQH7HCH2GYH1GRGWGFGG9GJC80ELL7KYKZL5KWKXKMK9K9KLA4236TD8J8JGJAJ6J6J8IYIXJ2JB767VJPGKGFGNGXGSGWGUH3H6H2DWKO8JJ3J4JDJIJXJUJSJXK3K8KNHKK7C2GJGSHBHGHQHSHPHYI6KDHFK6HOBWGOGTH3HAHOHOHQHTKIHOKUI0HPCGGIGUH3H7HIHKHPKEI1KQI8HWHJCDGNGHGRHIHMHNKFI0KYIJI5HVHBCQGIGMGZHHHPKBHSL6ISIEHSHGHBCLG5GNH3H7K4I0L4IUITIHHXHRH7CRGEGLH1K5I3L7J2IUITI7I9HUH9CUGTH6K9I3LDJ2IXIQIPILHXHQHWD1HCKFIELNJ4J4IXIUIYIEI8I4IEDD3M6R6ZAPAHB1B7B8B3AZB0B5B2752ED6JCJCJBJBJDJ7J9JGJIJR74DW8RJDJFJHK2JXJOJSJWK0K4B6KJKLC5GXH4HIHMI3HTI0I8I6B4KEKEI2C7GWHAHAHPHVI2I2I3BOKJKOI4HVCGGIGVGZH8HVHRHZBVKML0IDI8HUCVGZGRH4HIHRHSBUKIKYISIFHWI0CXGDGMH9HGHUBXKBKXJ7IOI3HWHFCYGCGRHAHKBPKIL0J0IXIDI2HOHJD0GEGTH5BMKWL0J6J3IXIEI7HKHCD6GYH4BPKRLBJ6J1ITINIJI8HSHQDFHJBTKYL6J7J6IZIZIXIDIBIDIGDD55EWI9IUIWIRIXIUIWIRILIOISFN53HVIXIUIWJ5J3IVJ1J2J5J6J9J1DWNEN8NUO7OJODOIOHOIONJXJUOWMSMPMOMNMWNDN4N3NBNEJYJUOQNXMMMDM7MHMQN5N2NANAJXJYP5O0NNMLLTM4M9MON4N5NBJSK1PHNVNDN3MKLNLYM7MQNAN8JYK0PXO2NKN2MTMBLMM4MHMXNDJXJXPZODNVNDN1MSMDLLLTMIMTJJJWPWOCOENVNEN2MMM7LPLVMFJKK0PZOEODOGNVNHN0MIMFM9MOJMK5Q0OCOEODOFO2NHN5N9MPMOJYK5Q9ONOLOBOGOJO1NLNMNVMS59A1878HBRC4C4CBCDCCC6CEC5AR508881BFBYC4CECIC8CFCBCH8P8F4EDWJHJFJJJHJFJBJOJNJV8Q8AELAGJIJPJPK4K3JYK2K4KBCCCCKIKLD8HXI1IEIKIWJ3IVJ1CUCPKNKNISDAHOHYI5IBILISIQD0D2KKKQIXIGDNHRHTHVIDILIOD8DCKSL8J5INIEE2HUHMI2IDIND7D6KTL0JLIVIPIMDYHBHLHZIBD0D3KJL4JIJ5ISI9I4E6HAHJI1D1D1KQLBJPJJJ5IRIFHXE6HRI1D3D4KULDJXJLJEJ4IUICI9EGI4D0D8KZLFJYJLJFJGJ4IVIWIXEJ5HAA8HAZ8GC5CACACECCCDCECDAQ5181AP89BYCCCGCDCCCHCNCJ8O8D4K8BDWJDJ7JAJ9J1J4JCJHBQB18T93JGHLHTHVI4IBICI6IF958EELKKADJ6JGJPJNJZJTK0K6D2CIKCICK7DBHOHYI8IGIQIPISCZCWKFIEKGIIDLHJHVI1IFIMIQD4D8KDISKWIUIADTHEHKI3I9IND9D7KEIXKVJ0IEI6DXHCHPI0IFCYD7K9J1L5J1J0IDIAE6HAHSI4D5DAKKJ2L8JRJ8IZIBICEGHTHXCZDCKEIXL6JOJHJ6IQISIGEII9D6D5KLJ8LFJOJQJFJ5IYIPITEL569W83AKAJ8IBQC0BXBWBZBXBVAJ4W82AEAB81BRBXBWC4C5CBC58F8B3Y8D8FDWINISIGIJIOILIWBDAW8O8UFYJCHKHQI0HTHVHXI0B5B68TGQ8SJ3H5HIHMHUHRHZI08P8GEKKNK79UIYJGJCJOK4JZK1CJCDJRI6HOJTD2HJHKHXIEIKIKCTCPJWIEI4KGIEDNH6HNHXIBIHCRCOJRIOIBKEIII4DKH6HMHWI1CJD0JOIJIMKVILIKHWDOH7HKHTCQCTJWILIFL6J5IQIBI8E3HMI2CQCWJYIOIQL7JIJ5IOIBIEE5HWCOCTK1IRIYLFJFJCJ0ISIRIWEE4V9S7TABABAB83BOBMBIBKBXBQA74S7VA59YAC85BMBMBPBRBWBU8A7Q3L898L95DWI1I4HWHWI0I4B2AU8O8VFKG6JIHHHMHGHOHNHRB1AN8WG98UFRJ6H4HCHLHPHLHQBBB09IGRGJ92IUGUGXHCHLHOHN878FEMKLK9JR9VJ1IXJ9JRK2K4CCCBJ3IAHWHJK1DBH5HFHTI8IJCICIIYICI2HUK2HRD7H2HEHXI7CFCHIYIDIII5KBI6I1DIH4HFHRCDCCJ2I4IDIIKSILIAI0DIHQHRCOCOJ8IGIHIDLDIXINI9IDDYI0CFCRJ0IMIEIELAJ9J5ISIPITE54I9F7PA2A4ABA97TBCBBBABMBKA44J7R9V9RA7AD7SB2BCBDBIBN7V7V398B8I909RDWH2GYGWH6H9AWAL8J8OF1FKG1JMHJH7H9HDHLAUAF8YFT8KFHFPJ3H5H9HDHAHHAXAQ9LGCFW8YFLISGZH6HFHAHFB2B0A6GQGFG292IIGLGLH2HFHH7Y86ELKLK6JWJC9QIJISJBJLK4C2C4I0I8HTHJHFJLCZH5HCHPI3BZC4HYI0I6HRHIK3HQD6GXHDHWC5C1I4I1I5I8HZKFI6HZDFHEHPC9C9I2I7I6I7I5KXIHI5I7DOHUC9CGI9IHI4IFI8L8J4IKIPIQDY4Q9F7LA9ADAGACAL7RB6BABBBMAA4J7V9S9YABA8AF7TB4BDBNBL7Y843F8D8J9C9OAQDWG6G9GBGAB1AK8M8PEZFIFVG6JVHDHBHEHHAVAO8WFJ8QF5FKG5JGHDHCHDHJBAAZ9HG6G591FGFSIZH9HJHNHBB8B5AAGKG9G590FRIOGWH8HFHIB4B4BBGYGRGOGE9BIAGOGZH7HQ8082EMKWKMK5JOJM9RIJIUJAJOC6BWH5I8I4HPHMHEJND6GYHLHUC7C7H4I8I8ICI4HUK1HSDCHBHUC7CCH6I6I6IAIFI1KEI5IBDSHTCECAH6I7IFIAI5IFL0IGIMIOE14N9H7OA6A2AEABAFA97NB1B6BBA44O7MA1A1A7AKAIAC7SB7BHBF80803A8H8R999WAUBMDWFAFJFHAVAO8R8UF3FFFZG0GGJPHNHGHMATAM8TFT8RF0FDFRG4JTHHHDHHBDB59DGAFN93FEFFFVJDHEHCHLB3B4ADGKG2FV97FPFTJ1H9HKHKAZB4BBH4GLGAG899FNIVGXHAHMB8BBC7H9GWGVGHGB9EIIGPH5H88183EJKVKXKHK6JVJI9ZIKIZJLBXC6G5I8I9I8HYHTHEJGD7HMHUBYC9G8I4I8I8IAI4HPK2IHDDI1C0CFG9IFIAIAICIJI5KMIVITDQ4G987JA5A0AEAFADAJA57MB0BBA14F7G9Y9VA9ABAHAGA47WBDBG7V7W3B848O949WAWBJCIDWETEVARAO8N8PEYF9FSG0GIGFJTHBHLAUAM8WFH8RF3FCFUGBGFJUHIHIB2AX9KG7FV8SEYFFFSFXK1HDH9B0B9AFGHGCFO92FDFJFSJCHJHABAB4B8GRGJG7G09EFGFYJ5H5HJB4B9C6HBGMGBGCGC9EFGIPH0HCATATD3H3H9GSGUGJG99CI9GHH0837ZEMKZKTKPKGK9JTJG9TJ5JCBRC3FJIAI8I4IBI2HRHHK8DGI0BYC5FRICI7I5I4I8HXHOKIIRDN4D9E7FA19YABAJABAGA39Z7OB69S4F7J9X9U9ZAHADA7A7AG7QBB7P7S3A858G979SAMBHC9CZDWEMAQAL8K8PF1FCFJG0GEGCGMJUH9ARAH8TFO8NF4FIFLG6GDGHJPHHAUAW9AG4FW8RF0F9FSG5GFJNHDB1B3A7GCG0FR8WF2FFFQG1JOHAB5B5B5GQGBG5FU98F6FFFZJ8HDAUB4C4H7GTGKG2G39CFDFQJ0GZATB0CZHAH4GVGJG7G59EFFITGXASB2DTH9GZH8GTGQGEG19JIQGZ7V7YEML6KUKWKXKHJYJTJTA2JIBZC1FEIIIDI6I7I8HXHPHVKPDP4C90789X9VA6AIACA8A1A7A37O9T4D7J9L9LA5ACAFA7A9AAAC7M7K7O357X8B8W9OAJBICBCXD6DWATAI8F8JF5FCFMG2G6GAGGGIJSAQAE8RFT8NEZFAFRFYG9GDGHJUAXAU9AG0FK8UF1F6FNG0G8GBJVAZB1A2G7G9FR8XF3FAFPG3GGJNAZAYB3GRG4G0FR93F2FCFRG1JKB3B5C8H5GSGHG0FY98F9FHFUJGAUB5D0GZGYGRGBG1G297F6FJJ2AOAZDSH4H2GYGVGFG4G09FFJJ7ANAZDTHCH7H3H6GVGLGKGH9GJ37U80EML3L0KXKVKZKIK0KAK7A9276Z6WD4J2J6J2IVJ3IPIOIWIW787ZFQJSGMGNH8GXGVGYGWH8H975GM7VJ2G2GFGQGWGRGXH1H2GZDWKOK68LILJ6J2JFJXJPK1K9K3K9HIH5JWC1GLGVH0HFI0HSHWHXKDHPHDKGHQCAGGGYGYH9HUHQHUK7I0HRKAHSHEC8GEGOGZHCHNHSKAHYI0KOIBHQHACJGLGSH1HII0K8HZHUL0IEI0HQHGCRGGGSH3HGJUHVHVL3ITIGHYHTHFCSGIGQH0JVHYHXLBIUITIEHWHLHLCZGSH9JYI8I6LDJ9IYIUIHICHNHSD6HDK5ICI5LIIVJ0IWITIOI0IAICDF3Q6R9T6VAGB0B9AZB5AZB0B1B96Y2I71D7J1J4J4IXJ0J2J4JDJHA8797YJIGRGWGYH7H8H4H4H7HA74DWKJ8QJ0J5JHJEJQJPJTK0K5B4K4HEK8C5GYH7HDHQHZHXHZIABJK9HOKBI0CFGKH2H2HAHWHTHUBTKCI6KMI8HRCOGNGSH4HEHSHRC0KEICKLIHHXHLCWGRGMH0HIHPBWK9IAKXITI8HZHKCVGKGXHAHNBPK7I6KXJ4IFI7HPHKDFGGGWH1BPK9I6KVJ4IXIGI3HWHDDCGXH3BXKGIHL8J7IXIZIIIAHQHVD7HCBRKGIGL6J4J4IVIQILI5IAILDO44967978AWBFBGBJBKBIBKBKBJ9M3R6X70AQB9BKBNBPBJBQBRBU7L772WD7IZJ4J4J9J6J1J5J8JD7M79DW98J9JBJGJQJMJQJSJWJVBBB7KBKBCDHBHCHQHWI6I8I9IFC0BTKCKJICCPGVHCHJHTI5I7I3BWC0K5KOILI2CVGZGZH5HUI1I1C9CEKCKZIQI9HVD6GXH0H9HSHZC7CBKDKWJ3ICI2I6DFGNGZHCHLC1CEK8KVJ6IRIAHXHKDBGFGSH8C3C7KDKZJDJ8INIAHUHMDKH5HHC4CEKHL4JGJ3J3INIEHTHYDXHGC7CAKNL9JJJ4J0J9J1IIIKIJE257F3F3I5IZIZJ1IRJ0IIIKIOIYFS50EWHZISIVIYJ1IXIYJ4JBJ5FQFN50HCIPIYIXJ4J3IYJ3J3J9J7J2IKDWMSN8NMO5ODO9OCOKOOJXJXJSO9MNMQMQMRMWN2N5N9NGK6JYJSOPNVMQM9MAMCMON9N7NBJXK2JXP2NVNFMGM1M1MIMTNFN8JWK0K6PHNZNJMZMKLTLYMHMUN9K5JXK3PWO3NLMYMUMDLQM3MGN3JIK5K0PRO9NSNGN1MQMELKM0MFJMK5K2PYOFOFNVNIN2MKMGLYMIJZK7K3Q0OGOCOFNZNON4N8MKMSJWKBKDQ6OLOIOEOJO7NKNSNTMP5TAOAJ8W8RC7CHCMCZCLCPCQCQBB5HAA8M8JC4CECKCVCOCQCNCTB9AV538A8CBUC8CRCTCPCUCRCN978S8J50DWJ3J6J8JFJAJ4J9JG928W8MEKAZJHJKJPJYJQJYK3K7D2CPCQKDKFDCHZI1IGILIYJ4J5D6D9D1KBKPIODUHNI5I3IIJ0IYDBDED8KEKJIUIFE0HPI0I4ILITDNDODMKEL6JDIWIJEDHTHSI9IGDADNDNKBL0JLJ7IMISEGHEHNI3DGDKDEKEL5JSJLJ3IRI7EMHYI4DFDMDJKFL6JVJRJBJ0IKIJETI9DMDPDOKQLHK4JRJJJIIWIWJ9EW5SA4A384AR8RBZC4CFC6C5C8C6AV5D9W8EAI8JC6C7C7CDCHCFCFB0AO5483A78GBMC8CACDCJCGCG8M8N8H4K8PDWIPIQIRINIQISIYBPBAB88X8VJDH6HQHQI2I3I5I4978U8KEMKEALJ0JAJIJHK6K4K1CPCPCLJNI5K6DEHMHWHYIGIVISCSCXCWJSIAK6IFDNHNHNI5IEIRD6D6D4JQIOKVIOIGE4HBHSHVIAD2D4D6JVIYKOIRIPI3E5HGHLHXD6D1D6JSJ0L7JHITILI5EDHPI3D2D9D5JZJ2L9JNJ2IWIIIHEII6D4DAD6K1J4LBJRJHJCIRIXIWEK56A0A18DAKAZ86BQBUBUC0BXC4AP5B9L83ABAP8MBRBYBYC2BZC4AHAA55839ZA88ABRBXBTC0C9C68Q8B8C468M93DWI4I1I0HYI2I8BDB2AO8P91FVJAHBHMHSHSHXHVBRBCAX9CGR96IWH2HFHMI3HXHU8R8Z8JEKK6K1A4IPJDJ0JHJZK0COCLCIIYI7HWJWDGHEHLHQIJIOCRCMCTJ7ILI5KCIDDNH7HJI1ICCOCRCSJ1IIIFKDIFI2DPH5HIHRCKCTCNJ2IQIPKKIPIIHSDZHJHUCTCVCWJ5IOINL4J4IUI9IHEII8CXCVD3JDIRIXL9JIJ1IVITIZEG4Z9P9G7XAGANAN86BSBPBLBQBZAD4Z9G85A9AAAN88BQBOBPBXBZACA64W7O9XA2AB86BMBSBSBSBQ8D8E823N8K929ODWHAH3H5H4HEB6AXAF908VFKFSJAHBHKHLHKHNBJB1AW9MGC92FPIWGYHHHLHRHSB9BCB2AFGRGF91IOGWGVH9HVHM8H8O8LELKIK4JNA1ISIQJ4JKJWCHCGCBIAI4HRHKJWDFH3HKHVIBCECFCCI4ICI6I1JSHXDHH2HFHRCKCPCEI8I9IMI8KAIBHWDNHKI2CCCJCMI3IFIFIGKQIII7IADYHXCKCNCNIDIOIIIKL2J6IKIOIYE74K9N9F7JA1AKAJAI7XBEBCBKBMAB4Q987Q9ZA9AGA67WB9B8BGBMA29P4F7P9O9SA6A97XBCBABEBM7V82863F8D919RAIDWG2G5G3GDAVAKA98Q8PF6FPFVJAHDHCHFHIB3B1AL9IFY8VFJFQIUH3HCHFHGB2B1AVA6GBFW95FHIMGTH4HFHHB5B3B2B2GPGJG997IFGEGUH9HQ858B87EKKOK1JMJC9PIAIUJAJKC3C5C0H0I7HUHHHAJMD1GXHIHUBYC1C8GZI3IBI0HSK0HVD9H9HSCDC7C5H2I7IAIBHYK9IDIEDJHXCHCDCBH7I6IGI4IEKOIGIMIKE04L9L9L7PA3AOABA8AG7TB7B4BB9Y4R9A7VA3A9AMAGAG7VB9BGBJA09Z4O7U9H9ZACALAF83BDBGBI8383823J8I959SAPBQDWFEFAFGATAJAC8Y8NF3FHFLG7JPHFHQHGB8B3AR9KFN94F8FQG2JEHMHJHFB5BBAWAAFYG291FGFMITH2HPHGB8B7B4B2GOGAG998FLINH4HBHFBBB6B5C5H0GIGGGD9GIAGRH7HF83858FEKKVKEK6JRJF9WIGIQJ5BZC9C6G8IDICI3HRHKJDDDHHHYBTC8C1GBIBI8I9I3HOJUI9DII3C1CCC6GCI4I8IEIDI4KFIPITDV4L9E9D7GA5AEAEABAIA87LB2B7A64J997O9ZA5AOADABA87YBOBLA39S4P7Q9G9XA4AJAHA57ZB6BC7R7Z803G8O929UANBNCEDWEQESAXAJAA8U8JEXFGFUG1GIJNHJHIAVB0AJ9GFS8REYFGFRFXJIHGH9B9BDAVA5G6FP94F7FNFUJ5HGHEBAB1B5B2GKG3FS97FJFNIQH1HEB8B7B4C6GZGIGDG79CFJIMGZHAAVAZAYD4H8GXGNG8GF9JI6GPGW7Y8B86ENKUKLKEK0JTJ7A3IRJ6BQC5C0FLI7I8I7HUHUHAJYDMHOC7C6C7FGIBI7I9ICI1HJKCITDZ4H97977A9XAGAAAJACA4A27VB0A14K8W7H9NA6ABA9AKA3A47UBE9U9K4H7O9M9VA5AFAEACAH7YBA7J7S7W388J909QAOBPCID2DWERAUALA78V8NF0F4FNG2GEGEJLHIB3AVAP9CFL8QF1F5FVG4GBJGHCB2B4ATA2G4FQ8VEWF9FPG0JIH7B3BAB4B2GGGBFW95FBFLFPJ8HCBBB3B9CEGNGFG6G59CFBFLIZHCB2B2AXD2H0GTGEG9G39JFKIIGWASB2B3DQH7HAGTGJGCG59OIMGY858684EJKTKTKSK7K0JLJQADJABYC3C1FMI4IAICI9I1HRHOKJDV4G9D9A779UA7ACACABA0A4A17QA14D8Z7F9NA5ADA7ABA9A8AD7T9M9M4E7H9D9SA1A7ABA6A7AJ807P7N7X348C8U9KAEBFCCD0D1DWAUADA08L8KF4F5FIFYG6GCGBJJAWAQAI97FP8MF4FDFKG3GGGCJJAZB5ASA3FYFO91EXFHFSG1GEJIAVB4B2AXGEG0FQ8WF0FGFOFXJGB8BAAWC8GTGDFZFW99F8FKFTJ8ALB6B1D1H2GPGHG1G29FF6FLIRAQB7B6DRGXH6GUGEGHG09HFPIXAYB0B6DUH4H1H8GQGMGHGA9HJ07T8584EKKVKUKSKVKKK0K1K6AB2B727077D8ISIWIPIOIDIKIFIJ7C87FJFOJLGVH3GXH2GWGWHAH67FGO7UFGINGNGRGYGXGZGYH1H27JGOGH7VIQG3GFGMGXGZGVGYGYDWKOK8JN8JIZIQJ5JKJXK0K6JYK1I0HKHDK4C9GGGTH5HDHSHRI1JSI5HUHIK4HICBGBGMH9HJHVI0K0I1I4HMKAHQHKCNGIGSH3HLI5JWHVI0I2KQI4HSHJCSGHGSH0HEJCHXI4I0L6INI8I0HICUGLH2HAJJI4I4I4L2IVIJIBHLHGD6GQH6JSIBI8I4L7J0IYIOI5I2HTD9HKJYIDIDIBLGJ2IWJ1INI8IBIIDJ3R6V9V9T6YB3B6B4BFBCB5BBBA772O747AD6IUISIYISIPISIPJ5AD7E7YFGJEGMH5HDH4H6H6HBHEAA7OGL7VIWGIGQGVH8H9H9H7HF74DWKBK293IOJ6IZJDJOJUJUK5BNK6HUHKJZCIGSH2HFHLI3HVHYBRK1I8HNKCHQCQGEGWH3HFHVHTBSK5ICHWKDHVHJCLGKGQH2HMHYBYJYI6I5KQIAHZHLCWGKGWH9HIBWK0IGIGKWINIDHVHEDBGLGUHDC1JYI7I7L2IWIMI9HTHHDFGUH7BXK6I9I8L6J3J1INIDI1HYDJHFBWK8IGICL7J8J1IXIRIAI8IHDO499I7EA97EBHBLBJBSBMBLBIBIA03U739R6ZB8BSBVBPBTBMBOBO7M7E327AD7IZIWIUIWIZIWIZJ1ANAE7H80J6GKH4HDHJHGHIHLHS7K7HDWKG9BJ0J3JJJIJMJQJVK5C2BMJWHWK1CLH3HGHHHVI8IFI9C5C1K2I0K2I5D3GPH0HHHNHZHWC5C9JZIAKKICI0D9GLGZH8HNI3CDC5K0IGKLIMI0HSDCGRH4HFHOBZC9K0IMKTISILHYHUDRGMH1HEC8CCK2IPKXJ5IVIEI0HRDOH2HDC4CAKAINKZJAJ8IPIBI3I5DVHMCCCGKCIRL7JDJ7J3IQIDIDIJDZ4Q9R9Q7N7PBNBRBUC3C1C2BYBWA44D9B7J7CBHBTBUC5BZC2C7C5A49Q3V7778B2BJBZC9BZCBC4BZ7W7K7H3JD8IVJ3ISJ2IUIYIXJ7857Q7CDW9SJAJ9JAJRJNJSJUJVCAC1BSJVKHCUHHHIHWHYIFIDIGCHCCC5JXKDILD3GXH8HLI1IAIBCICPCPK1KOIDI5DDGYHFHHHWIBCYCKCPK0KYIYIAI4DXH6H0HNHQCKCLCRK6KXJ1ITI7I7DQGOH5HHCKCLCRK6KZJHJ3IBI6HQDVH7HDCNCRCLK4KXJGJBJ0IMI4I2EAHICNCRCTKALAJNJHJ5J0IIILILE95EF0FBF6I0J6IYIXIUIHIMIOISFP59F2EXHTIZJ2IWJ1J3IUJ3J9FWFL56EKHFJ0IYJ8J2J1J1J5J5FRFNFF55GTIXIRIXJ3J5J9J5J8J9IPIHI0DWMZNBNMNYOCOCOEONK0K5JUJIO7MUMQMOMQMSN6NBNFJWK7K5JZOONSMPMGMCMBMTNDN9JUK2K2JYOZNVNDMKM2M1MHMTNEJYJZK2K4PDNUNAMXMGLNM2MJMWJMJXK0K3PQNZNNN3MPMDLLM6MLJRK0K6KAPTOGO4NON4MQMJLXMJJRK2K5K7PZOHOHO3NMN5NBMIMQJRK7KAKCQ2ONOGOLO2NQNJNRMQ64ABAMAI8N95CCCICFCGCLCLCSBC5VA9A98R92CAC9CICRCSCSCIB4AW5F9V8M8PC1CBCNCSCPCOCTB7AUAH528B8FBXC8CMCPCVCSCO8T948S8I4TDWIMIOIQISITIYIZ9I99928LELAVJ9JAJGJUJRJRJYD3DAD0CPJSKFDLHTI3IEIPIZIZD9D7DGCVJLKGITDRHSHWIAIKIYD6DADCDFJQKHIUIEE8HNI2I3ICDFDKDGDMK1L0J4IMIHELHVHRI5DIDNDRDNJWL1JLJ5IPILEFHTI8DGDNDJDCJYKYJRJGIZIJINERI3DGDLDGDDJWL4JQJUJFIZIZJ0ES5VAGAEAB8OB58XC2C6C8CFCDCGB35O9Y9Z8BAS8TC3C8CAC5CHCNAZAI5L9R8CAN8MC3C8CFCGCACIAXALAG5288AM8IC0C3CBCCCOCN928M8P8J4H96DWI3HYI0I1I7IGBZBLBCB79G95J7H6HOHRI5IAI39498948UELK1AHJ1IWJCJLJXJQCUCUCVCQJ1I6JZDJHMHPIBILIWD1CUCVD4J7ICK0IEDRHHHNI5IGD5D3CYD2J5IQKNIRIBE5HFHFI1D8CYD3D6J7IYKJIZIOI2E7HRI1D3DAD7DBJBJ1L1JEIWILINEMI2D2DAD6D3J8IYKZJUJDIRISJ1EM5KA6A3A08FAXAT8EBTBZBXC6C5AR5B9V9T8CANAX8PBUC6C4C4CDAPAI5B9E83AAAO8PBNC1BYC7C1ASAFA25183A2AH8IBXC7BYC5CA8N8T898I46949PDWHAHAH7HEHABRBBB9AT9E91FSJ7HCHQHUHYHSBLBOBBB6A7GN99IQH1H7HLI0I09392948NEKK7JXAEINIVIXJGJRCTCNCFCNI6HXHUJMDBHIHQHXIACSCYCWCNIBIGI3K7I5DTH7HIHYCQCSCXCUIDISIHK5IGHWDYHHI0COCXD0D0IEISIUKKITI9IGE6I7CYD1CSD3IHIOINL6J5IQITIUEG559Y9Q9S7YATALAV82BLBPBPBPAE519J9G80AHAQAN8BBQBQBPBYAIA3529885A6AGAN8CBOBHBMBUADA29W4W7UA2A6AH8IBLBRBQBU888F8A813U929UAIDWGCGAGIGFBOB4AXAL9E8XFKFTJ1HEHLHTHKBFBJBAB1A2G693FIIVH3HHHTHLBEBFBCB8AYGJGG9AIJGRH4HGHR8R8P8P8REIK8JOJBA2ILIIJ3JJCQCJCGCEH9I6HWHMJTDEH3HIHQCNCCCDCEH8ILI2HQJKHTDIHFHUCCCNCKCHH9I9IHIAK2I7I8DZI0CSCTCVCKHDIAIOIPKPIPIRILE04R9L9A9B7OAKAGAHAD7VBAB6B6A74U9A947RABAJACAG83B8BHBJA49X4N8W7T9YA7AJAF7ZBDBFBJ9S9T9M4Q829QA0A8AF83BABEBM7V8486853G909SAIBGDWFEFEFCB2B0AMAJ9C8WEZFNFXJ1HHH9HKB0BBB3ASA6FM95FBFLIOH8HOHAB3B8B7AVB0G7FY9FFHIDGSH8HIB4B4B1B3C0GNGIG79DI1GKGZH3878E8D8CELK9JUJCJ09YI9IPJ3BVC8C4C1G3I9I3HRHBJ9D7HIHWBZC5C9C0GAIBIAI1HPJOIBDJHUC3CHCACAG2IFI4ICI1K7IKIODX4O9K9E9E7KAJAFAHAGA881B5B9A64O9C957RACAIALAFAE85BGBOA49Q4Q8P7ZA1A3AFAGAB7YBBBFA09V9K4N7U9PA0A7AGAD85BEBG7S7Y82803G8Z9RALBICEDWEPETB3B1ANA99B8UEZFEFNG5JPHJH9B5B5B0ALA1FU95F5FKFXJ5HDHJB1B1BBAQAZG1G199F7FNISH6HEB8B5B6B6C1GHGAFY9HFII8H1H5B1BGB6B0D5GVGMGLGA9II5GOGX878D8C8DEJKOKCJVJDJ3A4IIIYC0CDC6CAFFHZIBI1HKHBJPDKHQBXCDCACDFHI4IAIAHZHRK0IQDS4I9E989A7JA6ADAEALAAAA7WBCA64Q95937FAAAJACADAIAG7XBDA29Q4I8X7S9TA7AIAFAFAA83BB9W9T9J4J7P9N9VA8ADA2A987BH7M7Y7X7Y3E8U9LAEBACED3DWESB7ARAIAG9E8PF0FIFQG3GGJHH3B6B0ARAN9YFQ8VF0FHFOG5JEHBB7BABAATB2G1FM91F4FFFYJ1HIBBAYB4BBC2GIG6FT9GF5FQIUHAAUB2B3B8D6GRGHGBGA9HFCIBGUB0B6B1B0DVHAGYGMGAG59OIDGY818E8G8JEKKRKMKDJZJIJNA8J1C0CCC1C0FJI2I4I9HXHNHUK9DR4J9299937EACACADA6A6A6A97OA34L8X957DA1AFAFAIAJABAD7Z9Z9P4I8R7M9SA2ABA9ABAAAB7Y9V9I9D4C7L9O9XA5AAACAAAA897U7N7N7X358T9CAIBDCGCZD0DWB2AQAIA6988REVF8FMG1GEGGJKAYB5B3AI9YFJ8SETFCFSG3GFJKAYAZB2AQASFUFK8YEWFHFSG0JGB7B4B6B6BYG9G0FQ99F3FPFVJ0AUB7B5B3D1GQGBG4FX9OF8FJISB0B0B0AXDPH3GTGDGAG29PFNISAVB0B6B2DVH2GZGTGNGAGB9QIW89888D8IEMKQKMKIK6JWJVK0AE1Q6X6Y767FD9I7I6I1HJHUHTHW777YF9FEF4JCGTGOGIGJGOGTGQ7AG47VEYEQJ3GHGVGIGFGQGYGV7FG9FS7MEQILG1G9GPGKGXGPGW7RG5FQFI7SIAFTG1G4GQGPGLGQDWKLK3JRJ98BIAINJ1JEJWJYK3JBHVHHH7GPJJBXG8GFGYH8HNHVJAHTHPHGH2JVHAC2G8GRGVHIHNJ4HLHMHNHBKAHMHIC5GFGIGZHIINHLHHHKHRKNI7HRH6CFGFGOH9ISHUHQHLHQL6III0HNHKCUGUH2IVI0HOHRHNLBIUIII0HHHXCQH5J0HVHSHUHXLCIUIZIDI1I9IBD53N6D9N9I9B6YANANASANAVASAW6M256Z737LD6ICIAI3I4I9I2IAA4797UF3FAJCGSH2GTGNGVGWGYA37JFZ7UF3IYGGGRGRGPGSGXH29S7MG6FR7NIJG7GHGOGSGRH1H277DWKDJYJM8LITIJIWJBJMJSK0B8JHHPHAGXJYC7GGGXGWHDHYHVBBJDHVHUH6JQHJCDGKGNH0HDHUBJJBI0HZHMK8HRHFCLGAGQHAHDBEJ4HSHQHSKKHTHKHECRGGGSH8BFJDI5HXHZL3IHI6HTHFCZGTH2BGJGHWI1HWL8IWIII7HUI3DBHHBGJGI9HYI1L3J0IXIOI3ICICDB4A946X9W9R76B0B3B5B2BBB1B59D3R6Z9N9G70B4B6B3B5B8B9BL6Y742N757GD8IAI7IBIFI8IIIIAFA47G80F2J8GVGWH7H1H9H3HAA89Y7WG07YIQGGGJGVH6H5HAHA7P7FDWKIJR91IJIZJ2J2JSJSJSBEBKJDHZHDJMCHGKGVH7HLHZI0BVBVJJI3HMK9HXCOGHH1H6HKHXBOBQJEICI0K7I0HJCYGIGTHBHEBLBTJBI5I5KHI6HUHPD5GGGYH5BNBXJHI4IAL1IRIDHZHODCH3H9BYBZJFI8I4L2J2INIAHXHXDEHDBSC3JNICI9KZJ7J6IQIFIGIIDM4P9H9G72A47NBEBFBEB9BHBJBH9Q4D97769Q7BB8BDBNBMBMBPBO9S9O3S759G75B1BGBMBIBLBOBS7C7H79337FD6IGI6IAI8ICIGILAFA89W7X8AJ7GLGZH7H9HJHCHM817U7ADWK59FISIZJ6J9JLJQJZBWBZBUJBHTJVCRGWHBHFHRIBI7C1C1BXJFI1JYI2CYGWGXHHHOHZCAC8C7JEI9KPI9HZDBGUH2HDHSC1C7C5JJINKHIGHYHODKGTGWHACBCCC6JHIBKVITIIIAHSDRGYHGC9CBC8JJIHKZJ5IXIFHYI5DTHICAC8CAJOILL0JCJBIQICIIIKE04Y9S9M9P7H84BDBPBUBRBSBUBWA84T9D9G7L7RBLBMBOC1C6C0BZA39X45907L7LB9BWBNC5BXBWC8A29S9G3X7D7EB1BGBUC5C0C7C37O7T7R7B3LD7ICIEIEIGIHIEIK8J86817NDW9QJ3IUJ8JFJIJOJMC3C7BWBOJIK4CTH9HCHVI2IFIHCECECCC2JAK4I4D2H0HDHJHWICCJCICICGJ8K8IJI1DCH0H7HLHWCKCVCJCNJJKQIVIFI3DYH1H3HJCNCOCQCMJJKOJ5INIEI8E1H1HKCICPCRCMJHKRJLJ2IJI6HYE9HDCICQCPCPJNKTJFJDJ0INIJINE45DEHEPEQEOICIWIPISIJIJIEIRFJ5BEJEQEPICIZIWISIPIYIWIZFCFC57EIEHHYIQIUIRIPJ0J1IYFIFDF352EGH7IMIQIXIOJ1J2J6FJFAF7EY4YGXINIRIVIWIYJ3J1JHJ7IRIDI2DWMUN7NINZOCOEOFJUJXJQJOJNO8MSMTMOMOMZNHNGJXJTJWJSJSOMNRMPMCMAMJMXNHJSJPJYJVJWOZNUNDMHLWLZMJMXJEJSJTJVJWPCNUNGN1MILPM3MGJQJYJXJYJXPUO4NQNCMQMJM9MOJJJZK1JYK2PUONO1NNMVN8MNMPJJJYK1K4K5PXOIONO6NSNUNUMO69A8AMAPAR8Z93C5CACCCPCLCIB061ACAFA78N96C6CGCFCJCMCLBABA5ZA4A48U8YC7CCCECUCSCRBCB8AX5J9T8S8WC3C9CKCUCRCOBCB0APAB528J8LC0C8CTCTCSCX9I8Z99908P4YDWHWI5I5I5IAI49J9L9G9791EKAYJ1J2J2JMJKJFCZCVD0CRCQJ0K0DKHUHZIFIJJ0D2D1D1DAD1J0K1IME1HIHYI9IJD1D9D7D5DEIUK6IOIDE0HMHSI3DADLDKDGDSJCKSJ0IQIBEOI2I0DDDMDKDMDHJEKLJIJ5IHJ0ERI1DEDDDGDSDHJ9KVJVJBIXIUIYEU5VAIADA8AA8TB38VC4C2CIC8CEB45RA6A6A78RB490C7CACBCGCIAYAX5O9U9U8CAY90C0CDCDCJCMAUAQAG5I9R8IAQ8WC2C2CCCNCFAZAQACAA548IAM8LBZC5CECACK95998T8T8Y4L9WDWH8H8HGHFHLBTBXBQB8B1A99AIQH9HDHRI1I6939H9A9892ENJTAOILIRJ3J2JNCRCZCTCUCLI6HZJNDDHFHYI4IICVD0D3D3D3IDI8JNIBDUHBHFHXCXD4D6D2D8I8IOKEITI0E9HPHUCYD5D8D0D8IAIXK9IZIGIDEGHZD0D8D6D9DJIQJ4KTJBINITIYEO5IA6A4A39Z8FASB28KBQC0BTC6AU5FA29V9Q8KB2AX8OC2BVC5CAAPAT5J9N9K8GAVAT8TBXC0C0C5AUAQA95G9C8AADAU8YBQC1BXC8ANADAB9W528CA4AG8RBVC5C2C68R8W8Q8M8K4A9NAKDWG6GEGIGLBPBTBDB8AZA699FOIQHBHRHVHTBMBOBNBGAZB1GH97IGGVH3HLHV8Y9495958WEKJYJJAHI8IXITJ0CLCKCGCOCQH6I0HNJ8DGHEHKHXCWCXCSCSCTHDI8I5JXI3DVHGHWCZCWCXCRCVHIIII9JXIFI9E6HPCZD2D4CWD2HHIMILK9INILIUE94Y9Y9W9J9R7UAPABAS84BABDBJAH539P9M9O83ASARAL89BRBRBTALAK549H9C84AGAMAJ8FBVBNBSAJAI9Z54978BA6ABAP8EBVBOBPAFA79X9U507YA1A2AE8RBNBPBR8E8H8Q8J8D3T9NAKBMDWFIFKFFBABGB9AWARA58YFEFSIVHDHIHOBEBJBJBAAVAZG492FMI3H3HJHJBDBIB8BGBAC1GFGG9AI6GQH0HH8G8T8Y8R8XEKJPJFJ3A8IDIEITC9CLCLCHCBGDI3HWHKJGDJHKHVC6COCDCDCEGFIFI2HOJDI9DMHSC8CPCTCQCTGFIJIJIDJVIOIMDT4J9K9P9H9B7HABA6AC9Z7TB3BCA14S9K9E977NAGAGACAB81BLBHAA9X4O97927OA7ADA9AE7RBDBK9Y9W9N4J8U7M9PA7AGA68ABHBCA09P9K9D4M819N9YA7AB83BCBE7W8680878A3G9NACBECADWEOERAXB8AWAMAF9Z8TEUFKFUITHEH8B5B6B5AOAIAVFK91F3FNIEGXH5B0B0B2AVATBUG8FU93F4I4GWH5AVAUAVB6B5D0GKG9G09AHQGMGM828H8E8L8IEKJWJLJ4IRA1I9IUBXC8BZC6BXFGI3HWHKH2J9DLHPBZCAC5C3C4FII4I9HWHHJSICDP4G9D9G9G9B7IA7ABADA3A97SB0A84N999D9A7OAGAFADAHAL82BKA8A14N90937TA4AIA5AGAF85BHA29Z9L4L8O7O9VA1ADA9AC8CBGA19X9D9F4H819I9U9ZAJA98BBC7U808082843E9IADBAC8D4DWELAXAZARAKAD9X8TERFEFJFWJ1H8B1B9B8AQAJASFH93F1F8FMIUHFB2AZB3B7AYBUFPFN92F5FLIJGUAWB8B7AZB1CXG6G5G497FCI5GNAUB7BBB6BBDVGOGLGBFZ9QI1GS8B8B8H8H8HELK9JUJLJ8JCA5IRBYCGC7CDC7FII0I6HXHIHNJVDR4G999I97957BABA9ADA2A5AB7QA54M9E98947LAFACAFAEAHAC7WA39T4H92907RA5ADAHA7AJAF7X9Y9Y9P4H8N7R9YA0ACADAJAG899R9U9J9C4D7U9PA0A8A8AJAP887P7S807T863D9OA7B7CDD1D7DWAVB8AQAKA99T8PEOFAFMFTG9J2ARB0AUAOADANFN8TEUF0FMFQJ9B0B4B5B2AUBWFZFI8ZF2FCFSIPASB0B3B7AXCQGBG5FR98F4FMICAUB1B7B5B6DRGUG5G5FU9KFIILARB8BBB5BDDRH1GVGJG5GA9SIL81888J8E8JEKKCK9JVJGJKJOA91S6W777A7I84D8HEHFH3H3H7H77B7WF5EZF0FKK0GMGKGSGPGNGT7EFX80ESETF9JLGQGKGPGSGRGT7LFZFW7VEMF3J1GJGQGNGJGQGT80G1FNFB7WEPIOG7GDGSGNGMGU8HGKGEFWFP7YI9FZG3GIGVGVGXDWL2KPK2JRJH8FIDIMJ6JNK0K1IBHLHRHKH2H0JKC4GBGQH1HFHXIHHLHNHOHCHAJVHAC5GEGQH5HFI1HVHUHPHOHGKGHTHECFG7GPH4I4HQHOHPHOI0KRI8HUHACSGWH8I8HVHRHMHPHYLBINI5HTHZCZHDIBHXHSHQHTHTL6IZILI4ICICDC386D979A929L6IAEAJAJABALAM6P1S6Y777D81D6HGHBHBH5HIHG9R767REQEWFFJDGSGNGOGJGPGR9S7GFS7QEJF3ITGGGRGHGFGOGN9N7RFRFG7LEIIKG4G9GHGNGSGN9X8BG8FTFL7VI7FVFZGCGKGTGK6QDWKHK5JGJB8CI7IQIUJCJVJVAXIGHMHEH4GVJDC6G5GOH3HCHRB8IFHNHYH9H2JFHJC3G7GTH6HIB1ICHPHEHPHEK0HLHACCGAGIGZAXIBHMHQHKHUKHI2HNHACNGRH5BAIFHLHHHNHWL2ILI2HSHUCZH8B1IQHQHTHTHQLBIYIJI0I3IHD83T8T6U9B9D9R6ZAOAWAPAZB0B49D3S6F9C959L70ATAUAZAXB2B2726S2B787D81D6HMHIHFHDHLHQA19M7N7VERF7J9GQGXGWGXGZH09Y9K7QFN7NESIOGHGIGPGSH1GPABA38FFYFW82ICG2GFGJGWH1H2737BDWKBJUJF8RIRIIIWJDJTJYBDB9IOHSHCH5JPCGGDGQGZHJHYBDBGIHHTHOHAJOHICIGGGXH6HJBDBKINHPHTHIK0HTHECTGDGRH5BIBNIGHYHUHZKIHYHPHBCXH0H6BFBRINI1HUI2L1INI6HVI3DGH8BOBRIOHYHVI1L3J1ILIAICIFDH4A9694749QA07BB0B9B4B7BBBF9R46916V9L9Z7HB6B7B2BBBJBD9K9F3X729E9M77B2B8B8BBBGBL7I76742Q7H85D8HDHMHIHNHQHPAAA59S7V7TF3IYGMGRH0H7H5HAALAI9T8HG484ILGKGKGWH6H8H87Q7N7HDWK5JX98IEIYITJ8JPJVBUBFBJILHVHCJQCPGRGYHAHTI1C1BTBSIQHXHPK3HPCYGGH0HGHSBTBWBMINI9HVJYHTHHD0GNGWH8BXBXBZIOI0I8KDIIHUHKDBGYHFC1BZC7IXIAIAKXIRIBI1I0DEHDC5C4C1IPIHI7L4J3IOIHI3IFDR4S9N9J9F7JAA7QB9BIBJBIBOBJA14R919A79A87ZB8BLBPBFBNBO9W9K4F8V7CA47JBDBJBQBGBSBJA09K973X739N7MB1BHBUBMBOBU7O7G7Q7F3480D7HLHQHMHRHUHUB3AVAF9Z8A85IRGRGTH1HDHFHJ818C7Y7NDWJQ9NILISJ2J3JJJNBQBUBVBRIMHMJNCNGVH7HIHWI9C4BVBYC8IMI2JWHYD7GSH3HGHSC6CAC3C1IRI3KBI7HPDIGKGZHHCEC2C6CBITIFK8IGI7HKDLH9H9CCCCCICDITIRKSJ0IMI3IAE3HLCACJCJCBIZILKUJKIVICIGIOE7589I9V9Y9W7Y7WBEBSBJBVBZBQA6529L9K9I7L89BKBLBOBXBYBYA99Y4P9C9A7Z81BQBNBXC4C1C1AEA19Q4D947M7RBDBWBQC3C2C4AAA29N97407D7RB5BMC6BYC2C9897U867X7O3KD8HJHMHNHTHVHZ8B8H8D7V82DW9UIJIQILJ3J7JBC3C0C7BYBSIKJUCXH5H8HQI0IDCHC8C8C8C2IPJSI8DBGRHFHJHXC7CGCCCKCMIPJZIHHTDEGXH4HDCJCQCJCQCOIYKDIQIBHUE6HHHKCGCMCVCMCQIXKHJ0INI2IFE0HHCOCMCWCRCVIWKIJGJ2IGIMIJE25IEPEPENESF1IHIJIRI9IIIHIMFC5AE9EDEAEUIGITIMIHISJ0IVFFEX58E5E7EQHXIQISILIQIWIVFKF4EX5CDYEEHOIRINIRIOIXIRFHF2EPEP53E7HBIJIPININIXJ0FVFLFBF1EZ50GUIIIJIUIZIZJ3JDJGJ1IKI5HYDWMSN7NCO1OCOEJOJMJPJMJOJKO7MUMKMSMWMYNIJLJLJRJYJPJOOHNRMNM8MAMOMZJAJNJFJPJTJNOUNUNDMGLQM2MGJCJNJPJQJSK8PENZNFN5MJMAMJJJJTJQJSK0K0PXOANQN4NIMNMTJHJQJYJVJZK5PXOQO5NONRNWMR6BANAQAMANAT9095CHC3CICQCPBD62A9AGAMAP909DC1CBCKCTCWB5AT65A1A9A98R9AC1C3CFCQCPBEB5AT5RA5A69394CBCCCLCWCVBHBEB3AV5C9Z8R92CACHCNCSCZBKBCB8AWAJ4Z8R92C4CECYD1D49F9L919E979950DWH6H7HBHIHI9J9M9N9I9K96ELASIHIMIWJ5JDD2CZCWCYD1CSI1JJDOHLHVI8ILD3D1CUD9DDD4I6JNI7DZH9HRI1D8DADADADEDTI8JRIKI7EBHSHYDGDQDPDLDODUIMKEIZIDILF0IDDLDGDGDNDPDOILKGJGJ0ITJ7EP5ZAJAEAGACAJ8WBA8QBYCFCBCJB55SADA5A3AD8WB491C3C8CDCFBBB15U9Z9XA88VB794BZC9CDCIB4B0AT5R9N9W8FAW96C6C5CJCBB6AWASAK5G9P8WAR8XC7C8CBCGBDAVAXAHAG548QAJ92C0C8CECI96929A8U90924LAMDWGBGFGNGNC2BTC0BLBHB7B69BIDGUH9HKHZ9B9A9K9H9F9EELJDAOI3IBITIVCTCTCZCWCYCRH0HYJ3DOHAHGHVD0CXCXD0D1DAHHI9JGI5E1HKHWDBD3DCD9DDDIHNIJJTIDIDECI1DAD6D6D4D8D9HIIVK2INIQIPEI5FACAAA69ZA88BAZAY8FBNC1BXAW5IA19Y9Y9Y8DAXAT8OBUC5C4B1AO5L9X9R9V8JB7AW8RC0C2C3ATAOAN5A9P9U8SAXAZ8ZBYC3C0AJAPABA75H9E8GALAP94BVC4C0AUAWALAD9X548QAFAH8XBYC9C68M8Y8W8Z8Q974GALBHDWFIFOFPBNBLBSBEB3B0B39AFRIBH2HAHSBLBKBMBTBGB9C5G79EHWGSH4HF8R9396979C9FENJDIXALHRIAIGCCCOCPCICUCPGAHTHNIXDNHKHQCMCVCWCWCWCRGOI8HZJBICE2HRCJCZCVCXCVD1GKIJIFJEIKIGE34W9Q9V9R9Q9R7YAKAMAC83BIBGAI529K9R9G9R86AJAMAN8EBSBRAAAA529F9D9E81AQAKAJ8GBRBPAGAE9Y4Z9A9C8BAJAOAQ8NBSBRA9ADA59R4Z9387A7ABAK8NBNBPAKAFA7A19Q4T86A1A1AF8ZBWBZ858G8F8K8P8P3RAHBDCADWEYEZB8BDBHB5AUANAZ93F1FNIAH2HDBFBBBAB9B0AWBUFR8YFAHWGSGZB6B6B9BFBDB7CZGDG09BHFGDGS8L8N8R8Y939FEMJDIZIKA6IDIAC8CFCMCKCICRFQHTHOHCJLDPHKC8CECGCICGCRFNI7HXHCJBI9DR4K9F9J9D9D987HA4ACA2A17YBAA34K9C9F9G9F7VA7A7A4A47XBEA6A14I9796987QADADA8A984BCA5A09R4D8S8X7T9XADA3AC8ABE9X9X9T9I4F8T7V9S9ZA4AF8EBDA59U9T9H9D4B889R9XAAAE8RBJ7S7X7Z83898L3GAAB5C4CUDWENB3B1AZATAGABAS8KEZF7FIIJGZB3AZB0B5AYAJBPFI8ZEUF9HZGQATATAZAYAXAWCPFPFL91F1HJGEAUB1AZB1B2BCDPG7G0FR9FHQGK888A8K8J8O8TEMJLJ0ILIUA1I9BRCAC7C7C0CBFII0HMH3H8JBDO4M989H9D979H7IA3ABA4A7AA7WA94M9C9H99987JAAA6AAABAE82A5A04K9492987OABAAA8AIAI85A0A19R4K8U907SA6ABACAEAL8A9S9Z9W9H4J8T829SA7AIA9AH889X9X9S9L9B4C8D9M9ZA4AKAK8Q7R7X7U7X858H3EAAB5C3CTD5DWAVAXB2AVAJA6AN8NEPF3FFFVISB3AVB0B4AUAOBPFA91EQF9FLIEASAZB4B2B0B0CPFOFF94EVF9I3AUB7B6BAB3BEDKG3FYFJ9DFCI8B3B8B6B3B8BDDSGKGAFQG59NI684888K8M8O8WEKJSJJJ4J6JBA71W72727B7L838QD7GFG6G4G6GJ7E7ZF4F4F0FGFVJSGPGMGRGQH17DFY7UEKEOEZFGJUGOGTGIGNGT7IFSFJ7WEHF0F4JBGNGKGIGPGX7SG0FNFA7YEJEYIPGEGPGRGLGU8IGHFXFRFE7VETIPG6GEGNGRH19HGVGFFYG2FP84I9FQG5GKGPGXDWL0KWKJJYJLJC8KIFIWJ9JQK7HLHVHMHPHBH7GRJJC2G5GOH5HNH2HQHFHHHMHOH5K3HGC2G8GRH9H5HUHOHNHMHRHKKJHMHGCIGYHCHAHVHUHQHLHXHTL0I2HVHTCUH9HIHZHXHTHSHYI0LDIOIDI3IID63K6G9C9H9A9N9M6GAMAJAKAOAT6U1V6Z777J7Z8SD7GHGGGNGLGQ9S7A7SEGEKF3FHJMGOGOGOGNGU9U7EFE7SEEEVF7J4GPGLGRGIGO9R7NFJF37QELEYIQGDGKGRGIGT9Z8FFXFRFE7ZEXIBG4G9GMGJGSA79CGJGDFYFS86I6FZG7GFGRGV6SDWKTKFK0JIJ98AI7INJ4JIJWB0HGHJHUHFH5GWJIC3GGGJH7HEB6HIHLHKHQHJH7JLHJCIGGGRH6B3HMHOHQHLHOHMK5HTHACPGSH9BEHNHRHSHSHTHNKUI8HLHWCWHEBFHNHUHWHZHWHYKXIDI9I8ICDF3J8N6F959B9M9H6JAEALAMAMAR8W3E6K918W9C9J6MAKAGAMARAO6U6U1V707F7W8PD7GHGHGKGNGP9S9G7G7MEKEWFAJ7GQGOGNGOGQ9O9G7TF37QECEXIOGGGLGHGIGQA39X89FVFG7WESIIG5G9GNGKGYA1A694G9FXFL83I5FSG0GBGTGQ6W6ZDWK9JQJFJ38GI3IHJ0JBJRBCAZHJHQHEH4GTJBC4GBGNH2HIAVB5HKHIHKHBH5JRHFCFGIGKH4B5B7HIHMHNHNHBK9HLHECLGVH4B7BCHFHNHNHOHUKII8HSHTD0HABBBIHLHTHZHRHWL0ILI7I4IBD23Y8T8S6W9L9W9V74AOAWASAYB4993T8O6Y989N9V72AWAPAXB2B899903Q6K909E9I77AUAOB1B2B174776T2B7E808UD7GQGQGQGQGVA69W9I7R7UEXF2J5GKGXH2GZH2AC9Y9P8DFQ80F1IKGCGIH4H2H4A8AEA097G1FU86IAG7GEGNGZGX797D7JDWK8JVJ48WICIAISJDJQBMBCBJHQHOHFH3JMCRGGGUH7HOB6BEB8HJHZHRHGJGHHCPG5GUH6BJBOBLHTI1I2HNJZHSHFCWGYH4BLBMBJHOHUHTI4KJI8HWHWD2HDBPBVBSHSI8I5I0L4IMI7I9IEDL4B99929378AAA67HB6B5BBB7BF9O4A8S937AA5A97GB6BAB3B7BL9N9D488N6W9O9W7MB1B7B9BHBO9H9B923T799I9L7AB3B4B8BCBE7I7F78742T878RD8GUGSGTGQH0AQAMA69R8I80F2IQGTGXHAH9HFAQAOAG9X96G084I8GBGPGYHCH97U7S827KDWJYJH9BIDIOIPJ5JRBTBQBMBRHRHMHDJFCSGOGXHAHPBMC3BVBVHWI1HLJRHMD6GAGZH8BWBWBWBOHVIBHSK0HXHEDBGUHABYC5C0BXHSI5I8KFIGHYI1DGHBC2C8C1C5HZI9IEKRIXIKIHIJDT4L9K9M9G9H7IAF7UB9B9BABFBFAG4R9A9K9G7OAC7XBDBCBPBQBO9X9W4Q958Y7CA97WB4BIBLBNBSA29V9J498Y7M9W7OB9BIBPBHBSA29X9G9F3X7C9M7LB9BLBRBRBY7X827J7U7O368SD5GRGTGXH0H5ASAXANAGA69888IMGLGSH5HHHM878A8D7X7UDWJL9NI9IBIVIPJ6BRC0BSC2BRHSHKJDCVGSH2HAHVBTC2C2C3C6HUHLJFHSDAGPH1H9C5CBC9CEC7I2I6K1I0HLDKH5HAC4CAC2CBCCHXIIK1ICHVIADTHACACHCBCICFI6ILKEIXIDIDIGE4519T9S9W9TA48482BKBNBVBZBTAA4X9F9P9R9V8485BJBKBSBZBXAH9S4Z9E9I9E7R8GBEBKBSBYC1AIA79X4T9D9D7W85BJBJC0BWC2A8A99S9N4F8Z7T7VBCBUBRC6C8AIA99V9Q9O417S7ZBBBOC8CBC5888F8382857Y3LD7GMGPGTH0H58G8J8P8O8B87DW9VI7I5ICIYIYC5C3BTCAC3C1HPJ6D1GTH8HMHUC8C8C5C4CDCJHSJGHZD5GSGYHFCFCHCECHCMCPHWJOICHQDSH2HDCOCVCNCSCTCYI3K4IBI1I2E6HOCLCXCICVCSCZI0K1J5IEIJIPE75HEIECELEHEXF1IBISIBILIEINF85FE3EBEEEOF5I7ILIHIMISIXF2EV5HDQDZE5EHI2IHIJIEIKIPF9EWEM58DSE5ECHRILIKILINIWF5F7EJEF58E1E9HEIIIDIJIRIUFQFFF4EUEQ53E8H4ILIQIRIPIZFOFMFCF3F5EV4YH0IHIIIPJ8J5J8JIJCIWIHI5HXDWMOMZNNO2OGJQJIJKJJJNJJJHO3MSMIMPMWN7J9JOJFJKJKJGJMODNOMJM7MCMGJ9JNJGJLJIJSJOOYO0N9MJMEMKJGJQJMJNJPJVK1PGO0NINKMMMRJJJQJMJSJRK3K5Q1O4NNNSNYMP6FATANAJALAVAQ9296C7C9CJCRBM69AHAOAMAQAN9199CDCDCLD1BABF669YAEAMAN999IC5CCCMCQB7B1AV5ZA3A5AE909DC7C9CHCSBAB8B7AU5QA0A69599CBCLCOCWBKB8BBAWAS5G9Y979CC6CPCRCYBHBNBFB1AXAN589B9FC1CRCTD39D9L9P9G9F9J9L54DWG4GIGMGM9J9Q9V9T9P9S9QEKATHWI7IAIRCVD3D0D3D2CYD2H3ITDKH5HCHUD7D9D6D5DIDGDFHEJ2I3E2HHHXDGD6DBD7DGDKDOHGJFI6I3EBHSDHDJDQDKDQDZE1HTJUIWILIQER5QAGAHA9AFADAH8NB48ZBTC3C0B65SAEAHA9AAAG8RB58YC6C6CEB6B65OA6A8A5AD90B48XBUCDCGB0B6AS5U9SA5A792BE95C5C7CCB0B2ATAD5R9WA38XB19FC5CDCBB1B5ARAVAF5I9T91AX9PC5CKCSB2B4B2AUALAK5096AY9HC5CLCP8W959B9I949H9N4TBODWFJFKFRBOBVBVBZBWBNBIBY9DHIGOH1HB989F9H9K9T9X9TEKIOAPHKHSI9CICQCRCTCSD1D4GBHIIDDLHHHMCSCYD3CWD1D8DFGFHUIQHZE3HHD3DED8D6DFD8DKGPI3J6IMIBEC5EACA3A09WA49X83AZAJ8EBQBQAS5C9ZA69VA39Z8EAWAU8MBXC8ATAJ5B9Q9P9V9Z8HATAV8NBTC1ARASAJ5B9O9NA28OAYAO92C3C4APAQAKAB5B9I9H8VAOB090BUC0AXASAMABA9599D8PAPAP9EC6C6ARAPATAIAAA24W8WAJAQ9ICACD8J8O8S90938X9G45BAC9DWETF6BJBLBNBXBEB3B8BS90F8HTGKH3BEBTBJBNBRBMBND4FT9BHCGDGP8X9194979A9V9SEKIXIEAOHLI8CECTCLCSCJCRD7FJHNH6ILDRHJCOCWCWCUCZD0D7FZI0HFJ4IAE84X9W9L9N9H9Q9K7MAEABAA7ZBLAD4Z9R9M9N9O9P7ZAIAKAL8GBTABAC4V9F9J9H9K87ALAIAN8KBRAAAAA04Y979E9988AJAHAR8KBVA7A6A59W4Z98978CACAKAM8RBSAAAFA8A49W4V998QA7A9AV8YC2ADAGA99Z9W9S4U8NA8AIAQ99BX828A8H8F8N938U3QB6C8CZDWEWBBBDB9BDB5B5AUBT8WESF6HVGQAUBEB7B7B9B8B2CSFF94EUHJG9B8BEBCBAB8BGBFDNFTFG94HEGE8L8S8R8S8Z9E9UEKIRIFIIABI5CACOCICOCNCICXFKHGGZH2J6DS4F9K9D9F969C977BA19ZA0A57TA44K999F90999H7JA99YADAD84A39Y4F95959B997OA2A6A9AF889SA39T4J8Z91947WA2ADAEAG8C9N9U9P9H4E8U8W81A1AAAEAA8CA59Y9V9T9G4B8S859XA9ANAD8J9VA19U9R9J9F4A8F9TA0AFAT907L7W8182818M8U3CB6C1CMCWDWAVAVAOB5ATAOAFBJ8RE9EOF6HTALAYAVASB2AXASCKF28PEFETHAAPB0AWB0AVBDB3DAFAF693ESHGAXB1AYB3AUAZBKDIFUFGFL9FHK848F8D8I8P8W9KEMITIEIHILA81V7072747M838X9ID6F8F3FAFG7980F4EYEXFFFWFQJXGIGKGNH17HFV7VELEJF1FAFQJSGKGOGYGP7KFWFL7NE5EMF1FBJNGHGKGHGK7WFUFFEU7UEMEREZJ1GOGKGHGL8OG9G4FIF980EQF1IUGFGSGQGS9BGKGFFRFOFB87EQIHG7GDGPGPA7GSGGG6FZG1FN82I9G4G9GHGXDWL5KRKQKFK3JKJ68EIDIUJCJMFZHXHOHIHEHEH9GIJFC8GDGWH7G4HUHJHKHFHSHGH8JXHDCGGPH6G5HQHTHRHNHOHSHFKFHSHUCYHBGAI1HQHMHOHTHUHWL3I9I6IAD43B6I9F9G9E9N9G9F6GAHAEALAS6U1U6Y7B7E828V9PD8FMFLFKFLA07H7VEMELF4FAFOJQGHGJGOGN9T7JFH7VE4EMF6FCJHGMGLGPGI9X7UFNF87TEIEYF5J3GOGNGUGOA78HG2FKFA83ERETIOGAGSGTGOA79DGCFZFXFK87ETIIG8GHGTGX9XACGTGGG2FSFP8AI2FXG7GFGX6NDWKTKTK7JVJDJ68EI8IWJEJMB2GJHJHNHNHBH2GPJCC4G9GWH3B5GHHOHLHLHOHHH3JUHBCMGVH7B7GLHQHKHMHVHXHQKHHTHXCXHABFGLHZHMHMHOHWHZKUI4I7I7D63G8O6H9F9G9P9M9T6JAMAHAPAS953K6N8Y919C9M9K6RAGAPAQAS6M6V1T6Z7E818U9SD6FLFMFOFK9Y9I7F7PE6EOEZFHJLGNGOGJGW9S9M7SF37QEGEXFDJ3GRGMGOGMA69S8EFLFA7UEREZINGKGQGPGNA5A59BG0FUFK81EWI8G6GIGSGSA6A9A9G9G6G0FZ88HXFXG5GJH4716ZDWKUK9JRJDJ58JI9INJ1JGB1B5GDHKHQHJH3H1J7CBG8GOHCB3B5GMHSHPHUHHHBJRHFCOGTH5B8B5GOHSHQHLHUHJK8HTHPCXH7BAB9GKHTHUHUHOHYKQIBI5ICD73M8V8L6J9D9R9M9H6TABASASAU8Z3H8A6L929G9N9J6SAEASALAN908L3F6S8V949G9K6WAJAHALAN6S6V6W1W7E828L9ID8FNFMFEFK9Q9N9C7S7OEDEOF5J1GPGMGHGMA59T9G8EFC7XEIEYINGCGXGLGQA49U9Z92FKFK7UEUIBFZGJGNGOA39YA2A2G1FQFI89HZFTFVGFGN726Z6YDWK4JKJCIW8NI1IHJ4JAB9AYB2GEHRHAH0GNJ6CIGDGQH4B8B4BBGLHQHPHFH2JLHDCQGRH4B9BGBEGLHRHNHSHCK1HTHRCRH5BEBFBCGKHRHOHQHUKNI0IBI7D03Z908X8S6Z9Z9Z9S75AZAZAYB39H3Z8Q8H6Z9S9U9U77ASAZB6AZ9E943X876X9H9Q9Z76AWB6AZB09E8Z8P3P6M94979O74ASATB5AZ7272776U2F828L9MDAFSFRFQFUAHA69S9J8K7WERF7IWGIGZGUGYAGAJA49V96FQ83ERIDGCGSGUGYAHADAEA4A1G1FP85I3FWGEGNGZ7D7L7J7ODWJZJFJ296IAIEIKJ6BNBEBJBDGOHRHEGWJBCPGIGRH1BJBHBGBHGRI3HLHDJEHGCVGTH8BQBMBHBMGPHUI2HRJYHTHTD1H9BTBNBSBPGUI0I6I6KFI5IBIEDL4A9A9C999979A0A57FAZBCB9BF9W4D96959779ADA67LB4BABDBEA09P4F8X8S7E9YA97NAXBHB8BB9S9K9G478F6X9NA17RBABABDBF9O9I968U3Y7B9G9V7KB5BBBABJ7I7K7L737K2T8S9MD8FRFYFYFWAIAQAIA39Q9384F0IEGJGWH9H4ALANAOADA6A0FR89I0G5GPGNH47P7X81887TDWJKJ19AI0IAIFIQBPBVBUBKBNGOHGHCIZCSGHGTH9BVBSBYBWBUGZHXHFJJHJD6GUH6BYC4BUC2BRGSI8HXJHHRHSDDH5BYBZC4C1C5GZI6IDK5IFIBI4DO4V9T9O9S9L9R7NAB7UBGBLBQBLA44R9L9A9F9I7PAE7QB6BJBNBSAC9W4R939E9A7QAD84BBBGBQBSA29T9Q4U8W947GA886BCBFBMBTA09T9S9I4I8Y7S9Y84BABIBMBSA6A19S9J993Y7R9T7UBDBKC3BT7X8D847P7W803B9RD7FNFYG3G3B1AWAZAPAFA8A38BI2GAGKGYHD888F8F8G8D88DWJ19PHTI1I9ICBXBWBXC0C6BYGJH6IXCXGLGQH5C2C0C5BYCACDGUHPJ5HLD3H0H7CCCDCLC9CCCGH6HZJHI0I2DTH6CFCACCC9CFCHH2I9JOI3IAI7DS5A9X9V9Z9Y9Z9W7R8ABKBGBNBVAI559X9W9XA19X8487BEBLBQC4AHAD50969M9OA18786BHBGBPBUACA89M4Y999C9F7W8GBFBLBNBWA9A7A09O4V9E9E868HBLBUBZC2AAADA99T9R4F968589BCBYC5CAAIA9AAA39U9K41898FBLC1CACI898A8H868D8F8M3PD8FUG0FZG98M8M8N8W8Q8R8RDW9ZHJHOHVIBC1C9C5BXCAC3C8GJIKCYGNGRHACBCCCAC4CFCLCNGRINHEDFGNH7CACHCFCHCGCPD0H4ITHWHVDUH3CTCUCPCPCTCVD9H7JII2HZIAE55DEHEHEFEGEVERF5I3I6IAIBIHF75HE4E1E0EIEYENI3IJIMIQITF7EU5FDUDVE8ELETI1IEIEIGIKF1EXED5FDFDOE5EDI3ICIGIGIJF0EWEGDV5CDKE1EHHQIFIBICIJFNF7EUEHEG5BDREFHBIIIPIQITFNFPFAEUELEH55E4H4IEIUITIRFQFPFOF1F0EXER50GZIFISIWJ1JEJEJ9J5IMIII3HTDWMKMZNIO2J1JBJGJ9JGJIJGJGNWMMMNMJMSJ8JKJCJBJEJMJNJHOHNNMJMPMVJAJLJLJEJHJGJTJUP0NRNVMNMSJEJOJJJBJOJOK0K3PJNZNXO3MM65AUAVAVAFATARAO8W93BZC7CEBK6DAOAEAIAOAPAR959BC9CFCMBNBG67AHAGAMAQAN999ACCCFCJBCB8B5629ZAHALAP9I9IC9CHCKBBB8B1AM65A5ABAA979RCACNCPBDBIBAAYAS5WAAAD9K9MCOCNCQBEBLBCBCB0B15KA79P9WCICYD2BNBCBHBCB4B0AZ5A9WAACKD0DJ9F9K9J9R9I9S9ZA958DWFEFMFS9O9L9X9SA5A4A4ALELAZH3H7HFCKD2D1D2CYDEDADOG6I5DUH3HECWD8DED6D3DCDIDTGGI4I0ECH9D4DMDDDGDADJDRE6GNIDI5I1EG5VACAIAFA9AFAEAA8MAR8UBOC5B55UAAA8ABACA4A78OAY8YC3CAB5B15ZA7A3A6AEAG8YB393C2CBB0AVAT5PA0A0A9A88YB196C7C8B0AWAOAS5Q9QA5A29AB89KC2C3BAB2AZAQAL5T9U9U8VB29OC7CGB2AZAVASAPAD5I9X9HB09WCJCJB4B9B5AYAVAQAK539LB49ZCMD48Y8W959B9E9I9RA44TCEDWERF5BJBWBZBWC3BPBUBSD19DGZFXGF989E9L9J9UA2A2AHELHRASH5H8CHCWCYCSD3D1D8DGFNGKI8DTH4CXDAD0CZD2DAD8DQFYH4I7HSE55DA0A49TA0A4A1A27ZAMAO8KBOAW5E9SA19V9Z9X9R87AMAU8PBVAPAI5A9T9S9W9VA38IANAS8SBYAPAIAG5C9J9X9R9X8IALAT8TBZASAJADA5599P9N9V8PATAR8YBXATAIAHAFA7599J9O8ZASAW99C0ANAMAMACACA9549K8ZAOB09TC7ANALAQALAIAIA64W9IARB89XCM8G8E8R8O989D9J9X4AC6D1DWESB4BLBKBEBOBFBLBICQ96EKGSG7BBBNBIBPBIBUBPBXDRF59CH1G08T8W96929G9UA2AFELHZHRAJGYCJCLCQCPCQCQD1DGFKGUGSI8DT4V9K9T9K9S9L9J9K7JAEAAAC83AE4X9Q9D9Q9J9N9M7VAEAKAK8BALA84Z9H9D9R9L9P84AKAGAT8CACA5A74P9C9I9G9H88ADAIAG8KAEAAA4A24W9G9C9I89APANAI8SAAAFAEA09W4V999A8SABANAY93ADAAA9A0A09V4T978XADATB29EA5AEAAA4A39X9Y4L91AHAPB29Z86868C8I8M929G9H3QC0CND0DWAWBABCB4B7AYAZB8CG8YE8EEGUAWBBB6B6B8BFBDBJDFES93EKGRB5BDB6B6B9BDBOBQDQF1F69KGW8K8T8O8Y949C9OAHELHUHWHUAC2A787E7L7T8N9D9ZB3D8EMERES7H88F8EYERFDFSFVFOJWH1H4HB7OG389ESEUF9FDFTFMJRGZGZGY7YG3FR8AEIEQF4FEFPJPGXGQH78GFWFTF886EDENF0F2JLGRGYGY95GEG7FRF88EEREXF7JCGXGWH09RGRGFFZFMFL8IEPEZJ1GMGZH0AQGMGXGMG6FZFK8JEXIKGEGYH7BTGQGRGJG5G3FVFR8RI4G9GOGWDWKYL0KRKQKFJYJQJ893IRJBJSFKI7HZHYHVI4HQHLHAK0CMHDHOFOI6I4HYHXI0I4HWHMKLI8D2HQFRI8I6I5HWI5HYI9HZL2IPISCZ3B6D9G9E949R9Q9N9I6IA8A5AI6K1U73797H898V9PAPD7EKERES9S7A7WEPELESFBFOFWJPGZGSGN9X7LFE7NE5EOF1FDFNJNGTGQGM9V7SFJF77VE8EPEUF9JEGCGQGLA78OFZFLEX80EJESF8IZGYGKGS9X9GG8FWFIFC85EREZIPGMGZGTA2AAGNGEFPFQFK84EPIDFZGEGU9VB9GNGUGEFXFWFJ8HI7FWG7GI6UDWKQKNKKK2JTJDJ38SIBITJBAMFOI0HRHNHMHLHAGZJGCDGOH8ARFII0HQHLHLHZHGH8K1HVCSHAAUFQHUHYHTHQHTHUHQK9ICIDD13G8J6C9G9C9R9J9R9K6GABADAI8Y3I6P97939O9O9Q9K6SATAJAK6O6S1W797J848U9UAND9EPETES9X9M7K7SE5EMF0FGFSJDGUGVGR9O9C7SF17SECEUEWFCJFGMGPGNABA08HFNF97ZELEPFCIUGXGLGP9YA395G6FPFG8DEYETIMGJGTGOADA7A8GKFXFQFN8DESIBG9GLGXA4A9BFGQG9FYFVFN8CHVFTG8GG6S72DWKIKNK7JMJBJ28SI8IOIWARAWFKHPHMHQHEHAGSJHCNGWH5AWB9FOHUHRHWHVHTHCJQHSCRHBB1BEFLHYHRHQHPI2HSKAIBIGD63M8K8J6K999P9P9P9L6OADAGAK9C3P8E6O949F9O9Z9N6WAKARAX8Y8S3G6O8R999F9S9K6XAPAIAT6P6V6X217H7X8R9OASD8EOEQER9S9C967M7PE6EQF5FEJGGSGKGPA8A29N89F57XENEPF4J1GMGTGLA3AEA395FRF883EJEWILGDGUGQABA8AAA9FXFPFO88EPI8G5GLH0AAA5A8BEGFG8FSFV8JI0FWGEGO71757ADWKIK1JKJ4J28YI0IDIWAYB7B2FHHUHVHJHAGZJ1CLGRHAB1BFB9FKHVHRHTHQHIJGHQCPH6B4BIBDFLHTHWHUHVHLK1IBIDD73K8O8H8E6C9Q9J9J9S6RAGAKAL913L8A846I9K9K9L9O6VAQANAS8Z8V3E8A6N969A9M9O6VAJAOAU8Z8O8M3J6S8U9A9G9L6XAKASAQ6M6W6Z6V227R8N9HAJD7ENEMERA1A09N95897WEEEPF2IVGNGRGVA4A39Z9J91F67ZEFEUIGGFGVGSA6A2A89T9WFMFF88EQHZG1GJGQAEA5A2A1B4G5FMFI8CHNFPG4GL7278757ADWJQJCJ0IT8YHLIBIOATB8B3B0FFHRHEH8GSIVCKGOH0B0BDB2BBFNHOHKHHHAJEHNCVH8B4BHBEBFFLHMHXHVHKJYI5IBD63X8Y8U8P8T6U9Q9W9Y6ZAPANAP9B408T8X8W76A09Z9S77B2ATB59B9F3X8N8R6X9NA1A37BB0AXB19C9D914087749D9M9Y7EAVAZB39595908R3T6S929C9M7JAXB1B275787B7B722G8Y9FAMD8ESEVF2ACAEAA9X9P9385EOF1IDGLGWGSA4A9AHA19R9YF98CEUHVG6GKGVAEAHA9AIA1B4FUFP8AHOG3GDGU7D7Q7L7R82DWJKJ3IR95HWHYIFB9BPBHBHBLFRHQH8H6J0CTGUH5BABJBOBLBLFRI5HSHCIZHSD5H6BABQBXBNBSFSHYHYHMJKI2I7DB4E9E9E9494967DA3AA7JAWB0B39X4F9A9793927LA3A07FB6B8BC9V9Q4E908S977HAAA67MAYB9BH9U9L9I4C8L917F9RAB7MB5BEBB9K9F978Z458O759P9W7YB6BBBH9L9Z9M9C8X3Y7M9K9S83B8BMBH7C7S7S7U7H7T2Y9MASD5ETF3F3ANALANACA7A7A086EQHZG5GQH0AJAQAPASAEACB9FK8CHOFYG7GT7U7Z86888G88DWJ2IN9IH9HZHZBBBSBVBPBNBWFSHGH0IHCXGQH5BJBYC4C4BXC7G0HPHJJ4HXD8H2BQC6BXC1C1C2G2I3HVJ1I0I2DF4T9Q9L9K9H9F9N7PAH7VAYB5BGAF4W9J9E9H9I9O7QAI7ZBFBDBPA1A44Q9J9F989M7PAE7XB9BLBR9ZA39V4R96939D80AI81BKBJBR9S9X9U9L4P96917LA68GB7BHBOA1A89Y9U9D4C9485A58DBJBNBN9ZA79Z9Z9L9B3Y859U8FBFC3C47P87818C818D8C3FAPD8EOF0F8BAB3ARB5AWAGAMB98CH7G0GAGK828F8H8O8S8P8QDWIE9OH3HEHTBPBWBRC2C1C5C5FPGXI9CVGLH4BQCEBZC3C5C7CJG2HEIGHODGGZC0CFCECECDCJCQG9HUIWI3I0DQ58A1A29W9O9ZA2A27W84B8B7BNAL5A9P9J9P9YA2A38185BMBJBRALA9569O9I9W9RA2858ABJBNBQADA8A852909P9Q9V868DBDBPBQAAAE9Y9L539B9H9N7Z8SBIBIBVAMAEA3A49P4R9F9H8K8PBSBOC1AEAIAEABA39Z4F9L8P8VBSC7CDACA9ADABA6A09T448Z94BZCDCQ8D8G8L8M8H8T8V983WD7ERF2FC8K8P8Q8Q8Z91959EDWA4GMGTH2BZC8C6C3C3CECGCOFKHMD0GDGPC3CBCJC8CCCHCTCYFWHUHEDFGOC9CNCFCCCFCRD7DBG3I9HNHIDU59ECEEECE4EMELEPEQHOIDIGIBF55DE6E1DVE7EGESEVHZIKIPILF1ES5LDMDME4EAEMEMHTIGIEILF0EDEH5EDCDNE3EBERHWI9I9IDEYEHE1E25FD7DNDZEEHUIAIBI4FDF1ENE8DU5ADSDYECHKIIILIKFDFGEZESEAEE5CDTE4H7IHIRIOFQFAFDF3EMEIEN59E8H3IHIOJ3FKFOFHFAF3F0EVEU56GTIFIMIUIPJ0J0IUIUINIAI4HODWMFMZNEJDJGJAJ7JAJDJKJFJJNWMPN1N5JKJMJGJ6JBJGJRJLJROEO8MMN7JFJPJIJGJ9JHJRJXK0OWODOHMP5YAPAQAOALAPAOAOAM8L8XC4C9BG64AQAPAKAFAWATAQ949IC9CEBEBE63AIAIALAOAVAU989JCDCMBABCBD68AEACANAQAV9C9MC8CMB7B7B6B4679XADALAP9J9NCGCKBDBCBCAZAR63A6AHAE9FA2CGCOBLBIBFB5B8AV62AJAIA1ADCRCXBKBCBABNBIB3B05LANA8AGCYDDBFBJBKBFBABBB7B555APATD8DK919H9K9SA79WAJAPB65DDWERF1959U9VA1A7AKAMAVBFELB3GEGLCZD5D6CYD5D5DNDPE4FHHDE0GND1D8DDD9DAD9DRE6EMFPHMHBEB5FABA9A7A8ABA5ADAC81AT8CBSAY5UA8A8A7AHA9AFA98PB58YC5B7AZ5XA9A0A8ADAFA78TBB8ZC9B2AWB05SA5A7AAADAA92B39AC7AQAYARAN5MA1ADAAAA93B49HC9B4B0AUAWAP5PA0ADA89EB69NC6B3BAB1AWATAO5QA1AC9IBFA9CJB1B1B8AYATARAU5GAGA0BFA9CZAWAWB4B2B1AZB2B159ALBVB0DE8H8Z949F9H9U9TAEAZ4TD1DWEQBMBUC1BZBXC7C4C8CODQ96G5FK8S9C9H9N9SAAAMAUBAELH4AUGJCRD1CZCYCQD8DJDOE6FKG4HCDY50A2A1A39Y9Z9Y9Y9Y7MAIAN81AV5E9X9Y9RA1A49X9Y8AAVAU8IARAN5D9R9O9ZA19W9Y87ASAV8QASARAK5D9P9VA1A19Y8NAWAW91AIAFAEAB579N9R9UA28PAVAY90AJAKANAIA95C9P9V9V8ZB6B59GAOATANAKABAF5C9R9X9CB0BE9PAJAMAOAMAKAJAD5C9Y9JB3BJAIALAPAGAOARAJANAI50ADBDBLAY808H8W8W949D9T9ZAQ4ECRD2DWB4BNBLBKBHBPBRBVC1DC9ADZG3BABMBLBRBPBTCBC6CHDPEF9IG88H908Z969D9XA6AXBFELHAH3AU257D787K7S8J9CA1B3BND6DZE37F86F5F0F2FGFMFPFMFZJUH4H17NG688ERENF2FFFNFLFVJPH0H47XG3FP86ECEMF8F8FUFTJUH0H289FRFKF881EAEKF2F5FXJLGSGS90GDG5FHF582EIEVEWFJJQGYGY9OGVGAFVFEF98GEKESFGJ7GYGYANGPGNG9FWFNFD8JELFAIVGKH3BOGNGPGKG9FXFQFH8KF8IKGHGWC8H6H1GUGZGJGHG3FT8FING6GODWL6L5KTKSKVKCK1JMJS94JJJZERI0I7HZHYHYHZHTHIH5KICSHKEWI3I7I6HVHTHTHXHQHOL1IRCX3C6C999A999Q9K9H9J946DA8AB6F1S6Y777E818W9SAQBLD8E2E39P6W7SEREIEZFGFRFLFMJTGQGT9U7JFL7NE8EREZF3FRFJJHGQGL9O7UFGF77SE5EUF0FGFKJFGMGS9Y8FFVFGF47UE7EOEVF7JBGLGRA29HG5FVFQF285EIEVF4J5GRGL9YA6GLG4FWFHFB85EJF2IRGEGS9YBBGNGOGBG0FSFG88EQIEG5GH9LC4GWGLGKG3G0FWFK8CHYFYG56MDWKSKQKHKPK6JUJHJ38SITJ7AMEQHTHOHQHQHTHEH8GYK1CLHEAQEUHYHWHOHLHNHUHJH6KDIBCV3C8L6A98999F9L9P9L9C6HACA98S3A6C938U9H9O9K9E9F6NAGAN6L6S1T72787W8Q9OAOBND6DZE09V9M7F7QEEEMF5FEFKFMJMGPGM9O9L7QF17ME1EPEVFFFOJGGRGSA29N8BFMF27VE8EMF0F7JEGHGLA4A69CFTFMF983EIEVF3J1GTGMA4A4AAG7FWFJFE8CEMF1IOGGGWA9A4B6GHGCFUFNFI8GERI7GAGM9T9SC8GQGPGBFXG1FM8IHXFRG76N70DWKTKPKNK6JRJGIY8WIMJ3AWB5EVHTHVHDHWHJH4GXJTCQHDAXB7EWHSHNHNHRI1HLH8K6IBCY3G8K8H6C9G9G9N9L9U9F6IAJAD8Y3M8E6F939C9P9L9O9I6OAHAQ8Q8M3E6H8Q979O9R9K9K6TAJAO6H6X6T1U7E808Q9KATBKD5E2E19O9L937M7IE5EMEYFEFRJFGSGVA79V9O8BF67UECEQF0FBJ7GMGNA3A29U94FHF282EIESFAIUGRGIA5A2A69ZG4FEFB87ENEZILGIGSA8A7A0B7GBFWFUFO8HEQI9G3GM9UA1A3CBGSGBG3FQFP8LHRFTG86Z726ZDWKHKEK2JOJEIQ90IKITAVBCB4EUHNHMHNHFHCH0JJCSH7B8BBB6EYHKHLHQHYHRH5K4I6D53M8U8L8C6G9O9L9O9T9L6MAEAI973L8I8A6J9H9K9V9L9O6XAQAS8Y8P3F836K9D9F9N9K9J6ZATAQ8Y8O8F3D6N8S929J9P9F6YALAV6Q6Q6V6T1Z7W8L9FAKBPD9DXE3A29T9I9H897VE0EKEZFHJAGHGMA4A89Y9S8ZF480EEEREYIPGQGPA6A7A59R9XFLF68AEAF0IIGKGXADA7A3A2B1FYFIFD8EEUHYGAGK9XA5A69YCDG7G5FRFP8IHLFVGB707B737BDWKKJVJJJ2IH8YI3IOAZB8BBB1ESHLHXHHHAGVJBCSH2B9BCBDB9EZHRHXHRHKHCJRI7D93E8N8S8O8H6H9E9C9L9B6OA7AF903M8G8K8B6G9N9L9I9N71ALAU8Z8V3C89816M9A9K9G9K73AKAU8Z8V8K3D806L93969H9G77AIAM8X8W8N8B3C6R8U90979J74AIAP6M6P6R6X741Y8G9KAFBFD8DXE19S9Y9T9K9D8U7KDZEIF3IDGGGEA1A4A59Q9H9QF380ECERHXGCGFA0A49YA39PATFFF786EEHQFYGD9OA6A29XA1C1FWFNFE8FH8FLG36X73757E78DWJIJ0IPIA8UHWI9AZBDBFB0B9ERHOHEH0GPIZCNH3AXBFBBBABCEXHLHSH8GTJII3CT3T928Y8W8U916T9R9T9M76AKAN9E3V8Q8O8Z8X6V9T9U9P78AXB19L9E3X8N8K8N709T9O9U7CAZAX9E9C953X878B789K9S9P7EAZAY99968X8P3O87799B9Q9P7GAUAZ9A9B918Z8N3O70949K9P7WB4AY717B7A7F7K7F2E9KABBID6E3E8A8A6AHA5A09M9W84EDEOI0GDGPACABABADA79VAYF585EIHQG3GFA2A7AEA9AEA2C0FNFC88H6FOG17G7M7M7Q7X8ADWIXIMI59CHXHWBABDBLBNBHBRF0HDGZGOIZCZGQBCBPBHBIBKBNF2HUHDH2J1HWDB4B9D9999909593709X9S7FARAY9T4C9195939298769ZA97LB5BG9J9L4B918T92977D9Y9Z7JB2BD9W9P9I4A8P8Z937IA0A17SB9BE9H9J9E9H448N8T7NA2A17XB6BF9S9M9F9A95428S7E9N9W87B7BN9K9Q9U9A9C923T819J9Z8FBLBP797N7J7T7S7R842UAEBHD8E5EIAKAPAHAQAFADA3B18BE4HBFVG9A7AIAIAIAKAKACC3F48DGXFKFX7R7Y8184898S8VDWIBHR9FH6HTBHBTBUBJBSBTC9EYH0GIIFD4GRBTC2C3BVC2C4CCF9HCGXIUHYDJ4S9P9M9F9I9Q9I9D7I9Z7OB4BDAC4P9N9I9I9J9M9K7JAG7TBEBI9YA84S9D9H9H9I9M7RAE7ZBEBOA79W9Y4Q91979A9H7SA87ZBGBBA79Z9S9M4O93949C88AH8FBIBIA59Z9T9I9E4G928Z7VA88OBHBN9YA5A39Y9L9H4D988CA58TBSBUA69ZA7A09V9S9G3S8QAA8VBZCI7V7Y81878E898N953BBMD7E1EDAIATB0ATB0AMASAVC889GDF4FR868B8C8E8Q93969HDWHE9UGMGTBQBYBYBXC3C4CECMEXG5HOD1GBBUC3C6C5CBC8CGD4F5GHHVHCDC4Q9YA0A09P9OA69ZA07M7UBFBKAL589TA09N9V9Z9Y9U7Y86BIBTAJAG5A9V9G9K9S9TA08C8CBRBSA7AFA6589L9NA09W9X8F8LBNBSACABA1A252979Q9W9Z8J8PBNBQA8ADA4A09K529H9S9P8C91BTBYAIAIAHA8A89Y4N9L9N8V98C1C9ACAIAEADAEA7A24J9P9F9ECCCMAFAHADAFACA9A7AE459NA1CND07S8C8B8R8X8S9B9JA63WD7E2EG808P8U929B9I9NA1AEDWA8G0G4C4C8C7CAC5CECPD2DCEVGVD9FVC1CICICDCNCCCVD6DUF3H9GTDJ53EAE6E1E2E5EHEFELEKHJIGIFF058DSDTDVE2EEEDELEJHZIHIGEYEM5DDMDCDPEAEDEGELHZI9IDETEGE85CD6DFDTE5EJEFHPI4IBEMEDE4DX59DDDLDUEAELHOI4I3EYETEGE1DR59D4DJDXE9HRI2I8F0F5EVEHE7DM59DHDRE5HMIDIFFAF3F7EWEHE8E059DQE7H4IOIPFCF6F4F2EXEMEPED59DYH0IGIPF6FFF5F7F8EZEVEXES53GPIMIIIOJ0IWISIUIYIGIDHYHKDWN2N9JDJBJ7J2J5J3JFJIJ6JAODMJN3JAJIJCJ5J7JAJCJQJPJJOROAMK55ADA8A6A3AAA8AFAE9X858GBVB05RA7A6A6A2A5ACADA78Q8WC7AZAU5JA19ZA6A2AEAHA68N92C9B0AVAN5U9UA3A9A8AJAB9196C3B2AYAQAL5V9ZA1ABADAA9A9FC5AYAZAPAUAR5J9QA3ACA89J9RCAAWB1ASAUAJAB5IA0A8A89FA2CGAUB0AXAUAYANAQ5EABABA7AED0B3AXAZB1AZAYASB553APANARD8AFB4AWB1B4AYB2B7BF4RBEBNDT898Z96989P9W9VAMB6BS4QDWER8N969D9J9SA1AHARBAC0EKAQF3CND1D2CVCXCXD6DLE0EPFHFSDP4UA19V9V9S9U9SA2A19D7RAD81AK549X9S9O9QA59Y9Y9R7ZAQ8KAMAO549R9V9QA1A39Y9Y8GAT8LAJAPAB5A9O9P9Y9QA09U8MAU8VAMALAFAF599K9R9S9Y9W8UAU90AQAQAJACA8549S9Y9W9X8YB097AKANAMADAJA8599U9WA29IB89KAGAJAOAOAIAIAF589VA69KBEACAMALANAOAKAMALAL4XAEAKBSB1A4AKANAIASANANAOB34NB7C8BP7T8L8P8Z949J9W9ZAZBO4JD1DWB7BHBJBGBLBRC3C6CMD9DL9AEO8A8T8W929G9NA4AVB7C1ELFKAD1Y7270797Q8L8Z9YAXBLCCD8DY7F81F5EYESFFFQFPFLG6G3JXH47JG386EPETF2F4FJFLFUG1JXH57UFVFO7TEDEQEZFGFFFZG2JNGU80FVFOF581ECEPF4FGFTFSJRGX8XGCFUFJFA89EFEUETFMFVJHH19KGIGDFRFGFC89ECEHF6FKJKGPAIGEGLG7FUFOF48CECF0FEJ7GVBNGLGKGJG2FUFGFI8IEWFBIZGNC4H1GWGRGSGIG9G2FP88ETJ0GID1H6GWGXGTGTGIGBG2FO8FJ5GLDWL5L0KYKRKYKUKGK2K0K79AJVENI8I4I2HWHTHYI1HSHIHIL8D235639B9A959L9E9H9I938Y6DA7691L6Q707J7Y8T9SAUBICAD7E29P717NEOEGEWF4FJFGFJFPJUGT9K7CFE7LE6EJEXF9FLFKFNJMGS9H7MFIF17QE5EIEVF5FNFFJEGS9S8CFTFHF37TE6ENEWF4FKJHGK9X9DG1FTFGF67ZE2EPEXFDJIGK9XA5GGG6FNFIEX82EMEUEZJ0GRA2B7GNGCG6FOFFFB87EKEWIWGF9MCAGJGDGFG9FUFEFH86ENIGG69SD2GNGGGKGFGFFZFUFK8HIMGB6NDWKVKRKNKKKKK2JTJNJR8YJDATEKHZHSHNHNHMHLHGGYH9KFCQ368F6496959M9C9K9M959B6FA48M396D8W8Y9F9Q9J9J9D9I6KAL6F6H1S6Y7E7U8K9QAMBKC9D6DZ9M9B7B7PE9ENEWF6FNFRFSJOGM9K9J7IF77NE9ELESF8FJFMJCGMA49W8DFKF17RE8EKEVFFFTJBGHA1A795FLFAEX82E3EGEWF6J8GM9YA1ADG9FSFQF586EHEPF7J1GU9ZA2B4GEGBFYF7FD87EEEUIMGM9O9SC4GJGQG4FOFTF98CEMIBG79L9ZCXGOGHGDG7FYFUFL8LIFG96S6XDWKSKNKIKCK2JXJ8JK90J5ARB7ERHSHNHMHOHTHMH9HAK7CW3A8I8A6D939W9F9I9L9G9C6JA88X3H87698Y9K9F9B9P9M9I6RAG8Q8M3G6F8V949C9L9M9O9I6MAG6F6K6O1S7D7T8N9PAQBHC7D9DY9O9K957O7LEGEHESFBFSFIJ9GQA19R9K89F67UE6ESF1FFFMJBGNA6AB9R8VFFF680E7EJEWF8J9GPA2A0A5A4FVFHF085ELEWF0J0GPA1A8A0B7G6FQFJFB8EEMF0IQGM9UA29YC8GHG7FOFPFK8MEUI5G19TA49ZCYGRGSG5G9FVFI8QI9GC6U7170DWKKKJKJK2JKJ7JD93ISAYBBB5ESHUHKHMHTHOH9H6K6D03E8H898B6B9M9N9J9N9E9K6RAE8Z3F8A8B6L9F9T9P9R9T9J6NAQ8V8R3E7V6M929B9M9M9K9K6YAL8J8L8C3C6M8Q949D9L9H9L6ZAO6L6M6T6V1T7U8H9EAJBICDD8DXA59W9O9B8B7QEBEKEXFEFVJBGFA3A59Y9I8ZF27SE4EFEWFAJ4GKA7A0A59YA0FGEZ83ECERF9ITGYA5A6A2A1B3G1FGFC8BEPEPICGJ9VA7A19XC5G7FVFNFG8HENI0G39UA29XA5D0GJGBG0FPFN8NI0G771757578DWKDKDJTJFIYJ496INAZBEBBB6ERHPHJHOHKH7H4JVCZ3C8M8N8N8I649J9D9I9C996PAE8X3H8M8K8N6D9F9O9M9O9R6TAU928Z3F87846L9F9L9I9K9O6WAP8U8V8P3G7X6J959D9I9K9K6ZAR8S8P8I8C3B6U8R909J9H9T71AQ6H6K6Q6T711Y8E9IAABDCCD7E19U9W9Q9I918V7SDYEAF1F1IZGF9V9ZA49Z9N9VEU7XE8EKF1IEGTA49XA7A59YB0FCF38CEGERHYGF9SA79WA1A4C1FLFLFB8CENHIFZ9UA2AFA6A7D1G1FZFOFE8PHRG16U787A797FDWK3JHJ5IRIR97IDB0BBB8BCB6ETHKHVHFGYH0JJCR3H8Q8P8M8J8O699I9G929A6PAB943E8D8B8L8I6M9C9G999H6XAR93953D8E8B8A6F9N9D9I9H6VAM8Y8T8P3D81856O9C9H9J9L70AK8U8R8K8H3B816R8Y9B9I9H76AT8Y8W8Q8N8735778V9A9D9P7JAR6H6Q6R6V707B1V96A5B4C2D6E09ZA59Y9O9K9A9P7RE4EDELHYG8A09V9YA09Q9KAMES7ZEAEKHQG49O9T9X9ZA89NBSF9EZ81E5H6FH9T9Z9WA59VA4CSFJFEF38DHBFP6Y787G797F7PDWJ3IRI5ID8ZHXB0B5B8B9BBBDERHGGZGMGRIVCV3R8Z8X8U8R8T8Q6M9L9F9K6WAQ9A3R8W8V8O8S8U6P9R9W9T74B197993Q8O8M8N8V6V9R9O9Q7BAX9B9A953T8H8Q8O729U9P9Y7LB29495938S3P8C8E789I9R9R7FAZ9A9A958V8Q3R8A7J9J9Q9W7YAX959795918S8S3I7E999K9Z87B86S6Y7A797D7R7O2CACBDC9D8EAADA2A9AGA19V9TAO7YDZECHDG29WAC9ZA2ABA0A3BQEU87E3GYFM9ZAEA9ADABAEAFCUF6EQ8AH1FM7C7Q7Q7Q7Z8B8PDWIHHXHX99HGBEBRBNBJBSBSBZEZGZGHGNIWD5489B9F8W9599939A709N9Z7EB19R48948Z979699907A9XA47GAW9V9K4B8Y9294959B7EA3A17UB79G9I9E448S8W8Y9A7JA49Y7SB69N9F9H96468T8W8Z7QA3A87TB59S9L9I9D99458N8T7VA4A887B99N9Q9M9H9695428T7Z9TA48SBI9Q9K9K9K9C9G9H3S8D9YA591BY7D7B7K7R7U8B8B8Z2SBCC5D7E2A6AKAGAAAIAGA9AEBW81DOGIFBAAAKAOAGAIASATASCVEG8MGIF67Q7Z7V888D8N919BDWHDHD9IGOBNBNBUBQBNBRC6CMF0G9GDHXD24B9N9L9L9D9J9E9G9F6ZA67CB7A04Q9F9P9H9O9I9N9K7IA87WBDA2A04N9G909H9J9N9N7QAB7ZB8A5A29Z4O989A9J9L9F7YAI87BB9Q9R9P9O4N99979J9L84AH8ABIAB9Y9V9U9M4X9B9C9D8FAQ8KBN9ZA09X9R9P9Q4O9F9F8HAG97C29XA7A09W9U9X9R4A9M92AM9DCCA09Z9Z9Z9ZA19S9W419OB89TCR777R828C8E8T8O9C9Y3ECBD7E3ANAUAVASAXB3B4BABNCX8IFSEJ7S858K8L8U919N9VAFDWGO9TG1BVC3C2C8C1C8CJCWDFETFIGTD3469E9C9F9I9D9H9I9F947076B39W4K9F9E9E9H9F9F9J9J7D7UBC9WA24J9J9C9E9F9L9H9B7K7ZBBA09X9U4K999B9B9I9E9J7U82BI9Z9U9N9Q4H95959C9K9H8385BH9V9P9V9N9U4K8S9F9J9J8J8GBI9T9Y9P9S9I9D4A979F9G878YBN9Z9W9Z9W9R9I9Q489P9T979AC79Y9VA3A19ZA09Q9X3X9S9KA1CM9K9XA0A2A5A09VA4AE3KAFAODD7A7R7Z898H8T8T9DA4AX3FD8E77L81888F8O919F9VAFB4DW9QEFBQBTC0BZC0C2C4CXDBE6EWF5CY51DZE4E0DVE7E0E9E9E7DVH9I9ES52DLDHDJDXE4E9EGEEEQHTICERED53DCDADNDUE4E0EFECHQICEMELDV58CZDADADUE9EAE6HFIBEJE9DXDI5AD1D6DMDTE9E8HKI2F2EHEEDZDJ55D1DCDME6E7HNI0ETETECEEDPDS55CSDGDQE3HRI5EYEWESEQECDZDM56DHDPE1HHIDEUEVEVF1EREFDZDY55DGDZH9I8EQF0F1F3EXENEKECED56DSGYIAF0F7F2F0F0F5ETEOEREJ59H2IIIIIUISIPIMILITIJIAHZI2DWNCIYJ8J8J6IYJ4J1JCJEJBJKORM74Q9Z9P9W9R9R9T9S9S9G9L7L82AI559P9U9U9V9Q9W9W9Q9U878GAGA9549O9J9W9S9Y9Z9R9S8A8PAFAGAC509J9M9K9V9V9PA48I8SA8ADA6AA529P9Q9L9S9YA28R8WANABAFAAAF539R9TA3A0A39197AFAKAKAFA7AB4Z9F9RA1A89J9MAJAEAIAFAHAIA451A0ABA99NA8AHAIALANAJANAMAP50AJAOAUAWA2AIAHAMAKAMAQATB44LB5B9BKA8AEAFALAQAPB2B1BHBX4PCPD47X8F8N90959F9VACB4BRDD4GDW838P9097989O9ZALBBBZDOELAG1Y6W78787N8B949YAUBHCFCGD7797VF3F2EUFDFIFMFBFRFZG0JS7DFZ7UESEMF4FDFJFEFSFUFTJY7NG1FL7WE6EOEVF8FBFRFLFUJZ7UFWFGF581ECEQEUF0FPFVFSJJ8SGCG0FIFA89EEESETFKFTFUJR9HGRG4FNFIF48BE7EIF9FKG1JOAAGDGHG3FQFIF789EBEPF4FIJOBIGDGIGEFZFUFDEZ8EEOEVF9J8C1GYGRGOGOGIG2FSFJ8DERF1JBCWH2GVGKGJGVGGFZFYFR8IF5JID5GZH1GUGTGSGSGEG5FXG28UJPDWL6KVKPKRKVKOKXKGKKKLKN9K2Z5Y90948U9H9J9H9F9094976D6A1J6K6W767W8R9KAKBJC6CCD79E6U7NEKENEZF1FCFIFDFNFRJS9G7CFI7HE3EIEXF5FFFGFMFPJN9F7KFCF17LE7EIEREZFBFFFGJK9X8CFPFKF27UEFEKEQF3FIFCJK9V92G1FOF9F682ECEMETFEFIJK9TA5GAFXFKFBEV82E9EEEWF4JD9RB7GJGDG5FTFIEY84E6EIF7IZ9KC2GEGAGBG2FMFDF583EKERIS9PCYGLGHGGGDG3FQFPFA8AERIZ9KD8GLGHGEGHGNG1G5FPFZ8KJ36MDWKXKPKVKMKSKOK7JUJZK896348A5Y9A8W9A9G959K9895986B8R32638Z8V9D9J9D9F9G9E9J6L656M1J6T777R8S9JAMBJC1CED69N9C757FE4EMEPF5FHFMFLFRJO9F9C7GEZ7IECEMF0EXFIFIFRJFA09J85FIF37RECEMEOEZFNFLJ9A0A294FRF9EW7UECEMEXFCFLJ89V9YA7G0FRFHFA86E2EKEWFAJFA29TB8GGG0FOFGF389EFESF2J49M9YC7GFGEFVFVFEFD8AEFETIT9L9UCWGMGFGHGBFPFMFA8GEQIW9O9TD1GNGHGKGKG5FYFQFS8KIS6X6VDWKRKOKGKKKMKDJSJZJW97398G8761979J9M9F9R9B98976J8V3D856G8T9C9K969J9M9B9K6U8O8L356D8K91969B9L9D9G9A6P6A6M6J1M727R8F9FALBGCCC6D89H9G917I7GEFEPEPF8FIFFFSJA9Y9U9G84F37OE0EJEWF2FPFFJEA29Z9U93FHF17XE5EOEVFAFLJ69Z9W9ZA0FNFAEX80E8EMEYF4JAA6A69ZB8G3FRFJF38HECETF3IU9N9U9UC7GDG5FRFEFG8CEJEUIM9M9WA0CUGJGIGAFXFNFF8NEXIQ9QA0A0D0GMGGGJG9G2FKFT8MIL737371DWKLKHKJK6K4JJJNJS9C3E8H8D8C649D9O9E9Q9D9J9O6L8M3D86826E9D9I9N9M9O9L9H6T8O8M377U6D8U9E9O9D9I9L9F6S8X8O89376B8O91949M9O9H9O6X6C6L6L6I1Q7W8K9BAFBQCBC9D69V9R9J97857NEBE9EQEZFOFLJ99Z9Z9X9B8TEX7TE3EKEXFCFSJ4A09T9T9K9TFDF081E2EDETF5J3A4A69YA1AYFNFDEZ84EIEQF2IO9W9ZA19ZC7G0FRFFFD8JEIF2IF9XA4A5A8CTGGG8FQFHF58LEVIC9WA5A59YD1GMGHG0G5FRFS8UIK716X7477DWKCKAK8JSJHJLJM9B3E8N8F8I8C699B9E9J969C9J6Q8W3E8J8L8D6H9I9L9O9F9G9R6N8V8T3H87846D9E9D9I9I9N9M6V8S8O8O3A7O6H8V9A9C9K9L9I6Y8Q8K8F85356O8U949I9D9O9Q726G6P6T6S6Z1V8J92ABBDCACAD89ZA29R9L978W7NE4EJERF1FHIW9U9WA19N9J9MET7PDTEKESFAIW9ZA49YA49SATFBEX84E9EIF2IG9NA2A29WA6C0FQF9F18BEJEKHV9ZA7A5A7A1CVG5FOFKFG8IEVI59ZA5A6A8A3CZGFG0G1FKFQ8OI46X767C7B7GDWK1JWJHIZJ3J6983D8Q8M8K8D8H679I9F9C9H9G6K933G8H8P8A8F6H9B9C9E9K9L6W8Y8T3C8D828D6I9K9N9G9O9L6X8W8X8S3E81816J989O9E9J9G708W8R8L8B3C826T95949O9I9O768Y8S8L8G8D3A6X8O96999O9S7G6M6H6P6O6Y7A1V97AAB8C5CAD89S9U9W9S9E979S7NDRE8ELEVI89Y9WA4A29M9MAQEJ7SE1EKERI49U9ZA39Y9V9UBQF2EL81E1E9HM9ZA5A1A29VA7CQFGFCEX8GEMHO9UA6A4A6A9A8D1FTFMF9FO8RHT747078797I7RDWJFJ3IHINIS923D8M8M8G8N8N8E619998989A6M8Y3E8A8C8K8I8E6F9G9K9K9G6V8U8V398C8D8G8J6K9D999K9K6T8Z928J39898B8A6Q9E9F9G9J6X8R8V8P8N377Y7Y6M939G9I9J7A8T8V8M8H8F357X6Z97999J9M7J8T8U8R8P888C327C8X999L9S806F6V6S6O717E7R1R9ZB3BTC8D69W9T9U9Y9M9F9JAL7PDME2ECHB9J9Y9Q9X9X9U9PBJEH7VDME4GV9V9Y9R9UA1A09YCJEOEM82E7GX9RA79Z9ZA49XACCTF6EWEV8GH76V74767M7K7W8DDWIEHVI2I6953S8W918T8W8W8O8P6M9C9D9L759H3M8Q8P8Q8R8V8K6M9K9L9W769E9F3R8O8N8S8N8O6S9N9V9V7A94978R3L8A8G8R8M749O9R9R789591928S3Q8D8F8N739R9T9V7M9F9492928S3M8H8H7J9F9W9V7X979997948X8Q3N8C7Q9D9VA689949F97968V8V8N3O7Y9P9SAC8Z6P6Y72757D7N848A29B5BUC8D79TA2A0A7A8A69X9YBP7SD6DMGDA2A9A7A1A8AKAFAGCNDY83DSGLA0ACA6A4A8ADATATCSEDEH8EGH7C7L7F7O808B8P9EDWHHHFHM9F3P9B9698939794979C6F9Q9R749O4795928Z9599949B789YA07J9K9H478X8U9090989C76A4A37S9S9N9A488W918X989C7DA9A17S9K9I9F9A428T9192937LA1A57W9R9P9D9G95408V95957XABAA8C9O9S9I9B9G9C448S958EAGAP8O9F9J9L9L989F9E458W8MADAT9E9J9O9H9S9N9D9P9Q3T9FAOAY9Y6Q7J7I7R7U888R8W9J2WC3C8D7A4AMAKANAGAZAQAVBBCP89D3FRAAAUAJAJALAUB6BBBJCZDM8HFT787Y80898B8T9B9XABDWGMGQ9O3P95928Y958X918Y928P6FA06T9G4390938X8Z98919494719Y7J9O9F468W93919393968X7A9X7I9I9I98408W8V8Z9496937GA47R9H9K9F97498T908Z91987S9Y7X9J9G9C9A993Y8Y8Z979480A5889G9P9G9P9C96418Z92988HAK8M9P9K9O9J9B9F994097968OAQ9B9M9L9N9H9H9H9I9T3V9N9LB09W939G9H9H9N9Q9S9PA53FA6BOAI6R7F7M7O818A8R8Y9XAJ31CBD7AAAJAIAMAOASB1B5BFCACW88E4777T7T85878P959QADB6DWER9J3M948Y8W8Z8U8T8Q958K8Q6K6M9G438X8T928Z9492988W9472779E9C3X8V8Z8W8Z92948Z91737L9G97993Z8J8W8T8U988Z8Z797M9A9B9997418S8R8Y9794927J7S9H9G9A98953Y8U8U8Y969G7X849G9B9D9D94993W8L939C9J8H8H9A9G9H9E999C933U929H9I8M979I9L9G9L9E9O9L9I3P9RA09K9Y909F9C9F9H9L9Q9SAA3BAHAGAP919H9H9M9L9P9W9UAGAZ3IC0C86K7D7L7M7X898X8W9VAZCN31D7757K7W80868M909MA6B2D1DW9A4UDWDUDRDMDWDUDPE1DTE0E8H9EQ52DPDADGDODXDTDTE1E6EAHOEFEF50D9D7DEDNDUDRE2E5E3HJEDE4DQ53CWD8DCDLDSDXDTDXHHE9E4DTDJ52D0D6DCDSDVE0E1HEENEHE6DSDO54CYD4DJDZE3E1HJEGEKEBE1DLDQ51D3DADPE1E4HLEMEDEQE7DZDODL53D1DGDKE0HKEOEMELESE7E4E0DN56DCDNDZHGETEREMELEMEHEDE2DY53DHDUGYEVEXEUENEJEZEHE9EGE958E3HFEQF2EWESETF1EXENEQEPEU5LHCI8IMILIGIHIKIQINIDI4I9IIDW";
+const M = new Float32Array(169 * 169);
+for (let i = 0; i < 169 * 169; i++) M[i] = parseInt(EQS.substr(2 * i, 2), 36) / 1000;
+
+/* ========= helpers ========= */
+function hand(i, j) { if (i === j) return R[i] + R[j]; return i < j ? R[i] + R[j] + "s" : R[j] + R[i] + "o"; }
+const ALL = []; for (let i = 0; i < 13; i++) for (let j = 0; j < 13; j++) ALL.push(hand(i, j));
+const IDX = Object.fromEntries(ALL.map((h, i) => [h, i]));
+const W = ALL.map(h => h.length === 2 ? 6 : h[2] === "s" ? 4 : 12);
+function parse(str) {
+  const set = new Set();
+  for (let t of (str || "").split(",").map(s => s.trim()).filter(Boolean)) {
+    if (t.includes("-")) {
+      const [x, y] = t.split("-");
+      const a = R.indexOf(x[0]), b = R.indexOf(x[1]), d = R.indexOf(y[1]);
+      if (a === b) { for (let k = a; k <= R.indexOf(y[0]); k++) set.add(R[k] + R[k]); }
+      else { for (let k = b; k <= d; k++) set.add(R[a] + R[k] + x[2]); }
+      continue;
+    }
+    const plus = t.endsWith("+"); if (plus) t = t.slice(0, -1);
+    const a = R.indexOf(t[0]), b = R.indexOf(t[1]);
+    if (a === b) { for (let k = plus ? 0 : a; k <= a; k++) set.add(R[k] + R[k]); }
+    else { for (let k = plus ? a + 1 : b; k <= b; k++) set.add(R[a] + R[k] + t[2]); }
+  }
+  return set;
+}
+const combos = h => W[IDX[h]];
+const cnt = set => { let c = 0; set.forEach(h => c += combos(h)); return c; };
+const pct = set => (cnt(set) / 13.26).toFixed(1);
+const minus = (a, ...bs) => new Set([...a].filter(h => !bs.some(b => b.has(h))));
+
+/* ========= RFI by depth ========= */
+const RFI = {
+  deep: { label: "50bb+", size: "2.3x", chain: [
+    "22+, A3s+, K9s+, Q9s+, J9s+, T9s, 98s, ATo+, KJo+",
+    "22+, A2s+, K8s+, Q9s+, J9s+, T9s, 98s, 87s, ATo+, KJo+, QJo",
+    "22+, A2s+, K6s+, Q8s+, J8s+, T8s+, 97s+, 87s, 76s, A9o+, KTo+, QJo",
+    "22+, A2s+, K4s+, Q7s+, J8s+, T8s+, 97s+, 86s+, 76s, 65s, A8o+, A5o, KTo+, QTo+, JTo",
+    "22+, A2s+, K2s+, Q5s+, J7s+, T7s+, 96s+, 86s+, 75s+, 65s, 54s, A5o+, K9o+, Q9o+, J9o+, T9o",
+    "22+, A2s+, K2s+, Q2s+, J4s+, T6s+, 95s+, 85s+, 74s+, 64s+, 53s+, 43s, A2o+, K6o+, Q8o+, J8o+, T8o+, 98o, 87o"],
+    sbR: "44+, A2s+, K8s+, Q9s+, J9s+, T9s, A7o+, A5o, KTo+, QJo",
+    sbL: "33-22, K7s-K2s, Q8s-Q2s, J8s-J3s, T8s-T4s, 93s+, 84s+, 73s+, 63s+, 53s+, 43s, A6o, A4o-A2o, K9o-K4o, QTo-Q6o, JTo-J7o, T9o-T7o, 97o+, 86o+, 76o, 65o" },
+  mid: { label: "30–50bb", size: "2.2x", chain: [
+    "55+, A3s+, K8s+, Q9s+, J9s+, T8s+, 98s, 65s, ATo+, KJo+",
+    "22+, A2s+, K8s+, Q9s+, J9s+, T8s+, 98s, 87s, 76s, 65s, ATo+, KJo+, QJo",
+    "22+, A2s+, K6s+, Q8s+, J9s+, T8s+, 98s, 87s, 76s, 65s, A9o+, KTo+, QJo",
+    "22+, A2s+, K4s+, Q7s+, J8s+, T8s+, 97s+, 87s, 76s, 65s, A8o+, A5o, KTo+, QTo+, JTo",
+    "22+, A2s+, K2s+, Q5s+, J7s+, T7s+, 97s+, 86s+, 76s, 65s, A4o+, K9o+, Q9o+, J9o+, T9o",
+    "22+, A2s+, K2s+, Q2s+, J4s+, T6s+, 96s+, 85s+, 75s+, 64s+, 54s, A2o+, K5o+, Q8o+, J8o+, T8o+, 97o+, 87o"],
+    sbR: "33+, A2s+, K8s+, Q9s+, J9s+, T9s, A5o+, KTo+, QJo",
+    sbL: "22, K7s-K2s, Q8s-Q2s, J8s-J2s, T8s-T3s, 92s+, 83s+, 73s+, 62s+, 52s+, 42s+, 32s, A4o-A2o, K9o-K2o, QTo-Q5o, JTo-J6o, T9o-T6o, 96o+, 86o+, 75o+, 65o, 54o" },
+  short: { label: "20–30bb", size: "2.0x", chain: [
+    "55+, A3s+, K8s+, Q9s+, J9s+, T9s, 98s, ATo+, KJo+",
+    "22+, A2s+, K8s+, Q9s+, J9s+, T9s, 98s, A9o+, KJo+, QJo",
+    "22+, A2s+, K6s+, Q8s+, J9s+, T9s, 98s, A8o+, KTo+, QTo+",
+    "22+, A2s+, K4s+, Q7s+, J8s+, T8s+, 98s, A5o+, KTo+, QTo+, JTo",
+    "22+, A2s+, K2s+, Q5s+, J7s+, T7s+, 97s+, 87s, 76s, A2o+, K9o+, Q9o+, J9o+, T9o",
+    "22+, A2s+, K2s+, Q4s+, J5s+, T6s+, 97s+, 86s+, 76s, A2o+, K7o+, Q8o+, J8o+, T8o+, 98o"],
+    sbR: "22+, A2s+, K9s+, QTs+, JTs, A2o+, KTo+, QTo+, JTo",
+    sbL: "K8s-K2s, Q9s-Q2s, J9s-J2s, T9s-T2s, 92s+, 82s+, 72s+, 62s+, 52s+, 42s+, 32s, K9o-K2o, Q9o-Q4o, J9o-J5o, T9o-T6o, 96o+, 86o+, 75o+, 65o, 54o" },
+};
+Object.values(RFI).forEach(b => { b.sets = b.chain.map(parse); b.sbRs = parse(b.sbR); b.sbLs = minus(parse(b.sbL), b.sbRs); });
+
+/* ========= vs Open by depth: [3-bet/jam value, light, call] ========= */
+// groups: EP (UTG, UTG+1), MP (LJ, HJ), CO, BTN, SB.  responder types: IP, SB, BB.
+const VS = {
+  deep: {
+    IP: { EP: ["QQ+, AKs, AKo", "A5s, A4s", "JJ-66, AQs-ATs, KQs, KJs, QJs, JTs, T9s, AQo"],
+          MP: ["JJ+, AQs+, AKo", "A5s-A3s, KJs, 76s", "TT-55, AJs-A9s, KQs, KTs, QJs, QTs, JTs, T9s, 98s, 87s, AQo, KQo"],
+          CO: ["TT+, AJs+, KQs, AQo+", "A5s-A2s, K9s, Q9s, J9s, 65s, 54s", "99-22, ATs-A6s, KJs, KTs, QJs, QTs, JTs, T9s, T8s, 98s, 87s, 76s, AJo, ATo, KQo, KJo"] },
+    SB: { EP: ["QQ+, AKs, AKo", "A5s, A4s", "JJ-99, AQs, AJs, KQs"],
+          MP: ["JJ+, AQs+, AKo", "A5s-A3s, KJs, KTs, 76s", "TT-77, AJs, ATs, KQs, QJs, JTs, AQo"],
+          CO: ["TT+, AJs+, KQs, AQo+", "A5s-A2s, K9s, Q9s, J9s, 65s", "99-55, ATs-A8s, KJs, KTs, QJs, QTs, JTs, T9s, 98s, AJo, KQo"],
+          BTN: ["99+, ATs+, KJs+, AJo+, KQo", "A9s-A2s, K9s-K6s, Q9s, J9s, T8s, 87s, 76s, 65s, 54s, ATo, KJo", "88-22, KTs, QJs, QTs, JTs, T9s, 98s, A9o, KTo, QJo"] },
+    BB: { EP: ["QQ+, AKs, AKo", "A5s, A4s", "JJ-22, AQs-A2s, K2s+, Q6s+, J7s+, T7s+, 96s+, 86s+, 75s+, 65s, 54s, AQo-ATo, KJo+, QJo"],
+          MP: ["JJ+, AQs+, AKo", "A5s-A2s, K9s, 76s, 65s", "TT-22, AJs-A6s, K2s+, Q4s+, J6s+, T6s+, 95s+, 85s+, 74s+, 64s+, 53s+, 43s, AQo-A8o, KTo+, QTo+, JTo"],
+          CO: ["TT+, AJs+, KQs, AQo+", "A5s-A2s, K8s-K6s, Q8s, J8s, T7s, 97s, 86s", "99-22, ATs-A6s, K2s+, Q2s+, J4s+, T5s+, 95s+, 84s+, 74s+, 63s+, 53s+, 43s, AJo-A4o, KTo+, Q9o+, J9o+, T9o, 98o"],
+          BTN: ["99+, ATs+, KJs+, AJo+, KQo", "A9s-A2s, K9s-K5s, Q8s-Q6s, J8s, T7s, 97s, 86s, 75s, 64s", "88-22, K2s+, Q2s+, J3s+, T4s+, 94s+, 84s+, 73s+, 63s+, 52s+, 42s+, 32s, ATo-A2o, K5o+, Q7o+, J7o+, T7o+, 97o+, 87o, 76o"],
+          SB: ["88+, A9s+, KTs+, QJs, ATo+, KJo+", "A8s-A2s, K9s-K4s, Q8s-Q5s, J7s, T7s, 96s, 85s, 74s", "77-22, K2s+, Q2s+, J2s+, T2s+, 92s+, 82s+, 72s+, 62s+, 52s+, 42s+, 32s, A9o-A2o, K2o+, Q5o+, J6o+, T6o+, 96o+, 85o+, 75o+, 65o, 54o"] },
+  },
+  short: {
+    IP: { EP: ["TT+, AJs+, AQo+", "", "99-66, ATs, KQs, KJs, QJs, JTs, AJo"],
+          MP: ["88+, ATs+, KQs, AJo+", "A5s-A2s", "77-44, A9s-A7s, KJs, QJs, JTs, T9s, KQo"],
+          CO: ["66+, A8s+, KTs+, QJs, ATo+, KQo", "A7s-A2s, K9s, QTs, JTs", "55-22, J9s, T9s, 98s, 87s, KJo"] },
+    SB: { EP: ["99+, AJs+, AQo+", "A5s", "88-77, KQs"],
+          MP: ["88+, ATs+, KQs, AJo+", "A5s-A3s", "77-55, KJs, QJs"],
+          CO: ["66+, A8s+, KTs+, QJs, ATo+, KJo+", "A7s-A2s, K9s, QTs, JTs", "55-33, T9s, 98s"],
+          BTN: ["44+, A2s+, K8s+, Q9s+, J9s+, T9s, A7o+, A5o, KTo+, QJo", "K7s-K5s, Q8s, J8s, 98s, 87s", "33-22, 76s, 65s"] },
+    BB: { EP: ["TT+, AJs+, AQo+", "A5s, A4s", "99-22, ATs-A2s, K8s+, Q9s+, J9s+, T8s+, 97s+, 86s+, 75s+, 65s, 54s, ATo, KTo+, QJo"],
+          MP: ["88+, ATs+, KQs, AJo+", "A5s-A2s", "77-22, A9s-A6s, K5s+, Q7s+, J7s+, T7s+, 96s+, 85s+, 75s+, 64s+, 54s, ATo-A8o, KTo+, QTo+, JTo"],
+          CO: ["66+, A8s+, KTs+, QJs, ATo+, KQo", "A7s-A2s, K9s, QTs, JTs", "55-22, K2s+, Q3s+, J5s+, T6s+, 95s+, 85s+, 74s+, 64s+, 53s+, 43s, A9o-A2o, KJo, KTo, K9o, Q9o+, J9o+, T9o, 98o"],
+          BTN: ["55+, A2s+, K9s+, QTs+, A8o+, KJo+", "K8s-K6s, Q9s, J9s, T9s, A7o-A5o", "44-22, K5s-K2s, Q8s-Q2s, J2s+, T3s+, 94s+, 84s+, 73s+, 63s+, 52s+, 42s+, 32s, A4o-A2o, KTo-K2o, Q5o+, J7o+, T7o+, 97o+, 86o+, 76o, 65o"],
+          SB: ["44+, A2s+, K8s+, QTs+, JTs, A5o+, KTo+, QJo", "K7s-K5s, Q9s, J9s, T9s, A4o-A2o", "33-22, K4s-K2s, Q8s-Q2s, J8s-J2s, T8s-T2s, 92s+, 82s+, 72s+, 62s+, 52s+, 42s+, 32s, K9o-K2o, QTo-Q2o, JTo-J5o, T5o+, 95o+, 85o+, 75o+, 64o+, 54o"] },
+  },
+};
+const GROUP = { "UTG": "EP", "UTG+1": "EP", "LJ": "MP", "HJ": "MP", "CO": "CO", "BTN": "BTN", "SB": "SB" };
+const OPENERS = ["UTG", "UTG+1", "LJ", "HJ", "CO", "BTN", "SB"];
+// Total share of hands the BB continues with (3-bet/jam + call) vs a single open.
+// Short: checked against GTO Wizard's 8-max MTT solutions at 20bb (74% vs UTG, 88% vs BTN). Deep: estimated.
+const BB_DEFEND = { short: { EP: 74, MP: 78, CO: 82, BTN: 88, SB: 78 }, deep: { EP: 52, MP: 57, CO: 63, BTN: 72, SB: 70 } };
+const BB_CACHE = {};
+function vsSpot(bucket, opener, resp, oset) {
+  const type = resp === "SB" ? "SB" : resp === "BB" ? "BB" : "IP";
+  const e = VS[bucket][type][GROUP[opener]]; if (!e) return null;
+  const val = parse(e[0]), light = minus(parse(e[1]), val), call = minus(parse(e[2]), val, light);
+  if (type === "BB" && oset) {           // fill the BB's calls up to the defend target, best hands first
+    const key = bucket + opener + cnt(oset);
+    if (!BB_CACHE[key]) {
+      const eq = eqVsSet(oset), score = h => eq[IDX[h]] + (h[2] === "s" ? 0.03 : 0) + (h.length === 2 ? 0.02 : 0);
+      const target = BB_DEFEND[bucket][GROUP[opener]] * 13.26, c2 = new Set();
+      let have = cnt(val) + cnt(light);
+      for (const h of ALL.filter(h => !val.has(h) && !light.has(h)).sort((a, b) => score(b) - score(a))) { if (have >= target) break; c2.add(h); have += combos(h); }
+      BB_CACHE[key] = c2;
+    }
+    return { val, light, call: new Set(BB_CACHE[key]) };
+  }
+  return { val, light, call };
+}
+
+/* ========= push/fold solver ========= */
+function solvePF(S, opt) {
+  const { bounty = 0, pc = true, cc = true, rp = 0, iters = ITERS } = opt;
+  const n = 169, posted = s => s === "SB" ? 0.5 : s === "BB" ? 1 : 0, POT0 = 2.5;
+  const out = { push: {}, call: {} };
+  const e1 = new Float64Array(n);
+  for (let p = 0; p < 7; p++) {
+    const ps = SEATS[p], bp = posted(ps), behind = SEATS.slice(p + 1);
+    const types = [...new Set(behind.map(posted))];
+    const P = new Float64Array(n).fill(1), C = {}, EQ = {};
+    types.forEach(b => { C[b] = new Float64Array(n).fill(0.5); EQ[b] = new Float64Array(n); });
+    for (let it = 1; it <= iters; it++) {
+      const a = STEP(it);
+      let wp = 0; for (let h = 0; h < n; h++) wp += W[h] * P[h];
+      for (let k = 0; k < n; k++) { let e = 0, r = k * n; for (let h = 0; h < n; h++) e += W[h] * P[h] * M[r + h]; e1[k] = wp > 0 ? e / wp : 0.5; }
+      for (const b of types) {
+        const FP = 2 * S + (POT0 - bp - b), c = C[b];
+        for (let k = 0; k < n; k++) { const e = e1[k]; const g = (e - rp) * FP + (cc ? e * bounty : 0) - (S - b); c[k] = (1 - a) * c[k] + a * (g > 0 ? 1 : 0); }
+      }
+      const cf = {};
+      for (const b of types) {
+        const c = C[b], eq = EQ[b]; let wc = 0;
+        for (let k = 0; k < n; k++) wc += W[k] * c[k];
+        cf[b] = wc / 1326;
+        for (let h = 0; h < n; h++) { let e = 0, r = h * n; for (let k = 0; k < n; k++) e += W[k] * c[k] * M[r + k]; eq[h] = wc > 0 ? e / wc : 0.5; }
+      }
+      for (let h = 0; h < n; h++) {
+        let ev = 0, pf = 1;
+        for (const s of behind) {
+          const b = posted(s), FP = 2 * S + (POT0 - bp - b), e = EQ[b][h];
+          ev += pf * cf[b] * ((e - rp) * FP + (pc ? e * bounty : 0) - (S - bp)); pf *= 1 - cf[b];
+        }
+        ev += pf * POT0;
+        P[h] = (1 - a) * P[h] + a * (ev > 0 ? 1 : 0);
+      }
+    }
+    // final ranges = best responses to the averaged strategies (clean, no mixing)
+    let wp = 0; for (let h = 0; h < n; h++) wp += W[h] * P[h];
+    for (let k = 0; k < n; k++) { let e = 0, r = k * n; for (let h = 0; h < n; h++) e += W[h] * P[h] * M[r + h]; e1[k] = wp > 0 ? e / wp : 0.5; }
+    const callBR = {};
+    for (const b of types) {
+      const FP = 2 * S + (POT0 - bp - b);
+      callBR[b] = new Set(ALL.filter((h, k) => { const e = e1[k]; return (e - rp) * FP + (cc ? e * bounty : 0) - (S - b) > 0; }));
+    }
+    const cf = {}, EQf = {};
+    for (const b of types) { const c = C[b]; let wc = 0; for (let k = 0; k < n; k++) wc += W[k] * c[k]; cf[b] = wc / 1326; }
+    out.push[ps] = new Set(ALL.filter((h, i) => {
+      let ev = 0, pf = 1;
+      for (const s of behind) {
+        const b = posted(s), FP = 2 * S + (POT0 - bp - b), e = EQ[b][i];
+        ev += pf * cf[b] * ((e - rp) * FP + (pc ? e * bounty : 0) - (S - bp)); pf *= 1 - cf[b];
+      }
+      return ev + pf * POT0 > 0;
+    }));
+    out.call[ps] = {}; behind.forEach(s => out.call[ps][s] = callBR[posted(s)]);
+  }
+  return out;
+}
+const PF_CACHE = {};
+const EQR = ALL.map((h, i) => { let e = 0; for (let k = 0; k < 169; k++) e += W[k] * M[i * 169 + k]; return e / 1326; }); // equity vs random hand
+function eqVsSet(set) {
+  const ids = [...set].map(h => IDX[h]); let tw = 0; ids.forEach(k => tw += W[k]);
+  return ALL.map((h, i) => { let e = 0; ids.forEach(k => e += W[k] * M[i * 169 + k]); return tw ? e / tw : 0.5; });
+}
+// Opens: drop the weakest hands (by equity vs a random hand), frac of the range's combos.
+function trimOpen(set, frac) {
+  if (frac <= 0) return set;
+  const target = cnt(set) * frac, sorted = [...set].sort((a, b) => EQR[IDX[a]] - EQR[IDX[b]]), out = new Set(set);
+  let removed = 0; for (const h of sorted) { if (removed >= target) break; out.delete(h); removed += combos(h); }
+  return out;
+}
+const pctile = (arr, p) => { const a = arr.slice().sort((x, y) => x - y); return a.length ? a[Math.min(a.length - 1, Math.floor(p * a.length))] : 0.5; };
+// Responses: shift the equity a hand needs vs the opener's range. tB for 3-bets/jams, tC for calls (fractions, + = tighter).
+function adjustResp(s, oset, tB, tC) {
+  if (Math.abs(tB) < 1e-9 && Math.abs(tC) < 1e-9) return { ...s, d3: 0, dc: 0 };
+  const eq = eqVsSet(oset), E = h => eq[IDX[h]];
+  const val = new Set(s.val), light = new Set(s.light), call = new Set(s.call);
+  const b0 = cnt(val) + cnt(light), c0 = cnt(call);
+  const vMin = Math.min(...[...s.val].map(E)), cMin = s.call.size ? Math.min(...[...s.call].map(E)) : 1;
+  const cMid = s.call.size ? pctile([...s.call].map(E), 0.5) : 1;   // additions anchor to the middle of the call range
+  if (tB > 0) {                                                   // tighter: light 3-bets go first
+    const lt = [...light].sort((a, b) => E(a) - E(b)), drop = Math.round(lt.length * Math.min(1, tB / 0.04));
+    lt.slice(0, drop).forEach(h => light.delete(h));
+  } else if (tB < 0) {                                            // bounty: jam/3-bet more hands for value
+    ALL.forEach(h => { if (!val.has(h) && !light.has(h) && E(h) >= vMin + tB) { val.add(h); call.delete(h); } });
+  }
+  if (tC > 0) { [...call].forEach(h => { if (E(h) < cMin + tC) call.delete(h); }); }
+  else if (tC < 0 && s.call.size) { ALL.forEach(h => { if (!val.has(h) && !light.has(h) && !call.has(h) && E(h) >= cMid + tC) call.add(h); }); }
+  return { val, light, call, d3: (cnt(val) + cnt(light) - b0) / 13.26, dc: (cnt(call) - c0) / 13.26 };
+}
+// equity a bounty is worth in an all-in at stack S (fraction)
+const bountyEdge = (S, B) => B > 0 ? S / (2 * S + 2.5) - S / (2 * S + 2.5 + B) : 0;
+let ITERS = 250; let STEP = it => 2 / (it + 2);   // ~1% from a 3000-iteration reference
+
+/* ========= state ========= */
+const st = { fmt: "reg", struct: "normal", stage: "early", stack: 25, tab: "rfi", opener: "UTG", pc: false, cc: true, coverOpener: true, pfView: "auto" };
+const RP_BASE = { early: 1, mid: 2, late: 3.5, bubble: 6 };   // % extra equity to get all-in (regular, normal speed)
+const STRUCT_MULT = { normal: 1, turbo: 0.7, hyper: 0.4 };
+function riskPremium() { return RP_BASE[st.stage] * STRUCT_MULT[st.struct] * (st.fmt === "reg" ? 1 : 0.5); }
+// Chips are worth their share of the prize pool PLUS their share of the bounties still to be won,
+// because a stack is what lets you win future bounties. f = fraction of the field still in.
+//   Bounty: uncollected bounties = f x starting total  -> one starting stack is worth (1 + f) half-buy-ins
+//   PKO:    total left on heads ~ sqrt(f) x starting total (half of each busted head is paid out)
+const FIELD_DEFAULT = { early: 85, mid: 45, late: 25, bubble: 15 };
+function bountyStacks() {          // value of one knockout, in starting stacks
+  const f = Math.min(1, Math.max(0.01, (+document.getElementById("fieldleft").value || 85) / 100));
+  const m = Math.max(0, +document.getElementById("mult").value || 1);
+  if (st.fmt === "ko") return 1 / (1 + f);
+  if (st.fmt === "pko") return m * 0.5 * 1.2 / (1 + Math.sqrt(f));   // cash half, plus the half added to your head counted at 20%
+  return 0;
+}
+function bountyBB() {
+  if (st.fmt === "reg") return 0;
+  return bountyStacks() * Math.max(0, +document.getElementById("startbb").value || 0);
+}
+const rfiBucket = s => s >= 50 ? "deep" : s >= 30 ? "mid" : "short";
+const vsBucket = s => s >= 30 ? "deep" : "short";
+
+/* ========= rendering ========= */
+let STORE = { rfi: {}, vs: {}, pf: {} }, CARDS = { rfi: [], vs: [], pf: [] };
+const q = document.getElementById("q");
+function mkCell(grid, h, bg, folded, store) {
+  const d = document.createElement("div");
+  d.className = "cell" + (folded ? " f" : ""); d.textContent = h;
+  if (bg) d.style.background = bg;
+  d.onclick = () => { q.value = h; lookup(h); };
+  grid.appendChild(d); (store[h] = store[h] || []).push(d);
+}
+function chainCard(gridEl, legendEl, tab, seats, sets, sizes) {
+  gridEl.innerHTML = "";
+  ALL.forEach(h => { const i = sets.findIndex(s => s.has(h)); mkCell(gridEl, h, i >= 0 ? COLORS[i] : null, i < 0, STORE[tab]); });
+  legendEl.innerHTML = '<span class="h">Seat</span><span class="h">Range</span><span class="h">' + (sizes ? "Size" : "") + "</span>" +
+    seats.map((s, i) => `<span><span class="sw" style="background:${COLORS[i]}"></span>${s}</span><span>${pct(sets[i])}%</span><span>${sizes ? sizes : ""}</span>`).join("");
+}
+
+function renderRfi() {
+  STORE.rfi = {}; CARDS.rfi = [];
+  const b0 = RFI[rfiBucket(st.stack)], rp = riskPremium(), frac = rp * 0.012;
+  const b = { ...b0, sets: b0.sets.map(x => trimOpen(x, frac)), sbRs: trimOpen(b0.sbRs, frac), sbLs: b0.sbLs };
+  document.getElementById("rfi-adj").innerHTML = rp > 0
+    ? `Adjusted for <b>${rp.toFixed(1)}%</b> risk premium: the weakest ${(frac * 100).toFixed(1)}% of each open range is folded.` : "Unadjusted chip-EV ranges.";
+  document.getElementById("rfi-banner").classList.toggle("hidden", st.stack >= 20);
+  document.getElementById("rfi-title").textContent = `UTG to BTN at ${b.label}, colored by earliest open seat`;
+  chainCard(document.getElementById("g-main"), document.getElementById("legend"), "rfi", SEATS.slice(0, 6), b.sets, `${b.size}`);
+  const g = document.getElementById("g-sb"); g.innerHTML = "";
+  ALL.forEach(h => mkCell(g, h, b.sbRs.has(h) ? "var(--raise)" : b.sbLs.has(h) ? "var(--limp)" : null, !b.sbRs.has(h) && !b.sbLs.has(h), STORE.rfi));
+  document.getElementById("m-sb").textContent = `${b.label} · raise ${pct(b.sbRs)}% to ${st.stack >= 30 ? "3x" : "2.5x"} · limp ${pct(b.sbLs)}%`;
+  CARDS.rfi = SEATS.slice(0, 6).map((s, i) => ({ label: s, f: h => b.sets[i].has(h) ? ["yes", "Open"] : null }))
+    .concat([{ label: "SB", f: h => b.sbRs.has(h) ? ["yes", "Raise"] : b.sbLs.has(h) ? ["t-call", "Limp"] : null }]);
+}
+
+function gridCard(wrap, title, meta, label, classify) {
+  const card = document.createElement("div"); card.className = "card";
+  card.innerHTML = `<h2>${title}</h2><div class="meta">${meta}</div>`;
+  const g = document.createElement("div"); g.className = "grid resp"; card.appendChild(g);
+  ALL.forEach(h => { const c = classify(h); mkCell(g, h, c ? c.color : null, !c, STORE.vs); });
+  wrap.appendChild(card);
+  if (label) CARDS.vs.push({ label, f: h => { const c = classify(h); return c && c.cls ? [c.cls, c.act] : null; } });
+}
+function renderVs() {
+  STORE.vs = {}; CARDS.vs = [];
+  const bucket = vsBucket(st.stack), jam = bucket === "short", o = st.opener;
+  const rb = RFI[rfiBucket(Math.max(st.stack, 20))], rp = riskPremium() / 100, frac = rp * 100 * 0.012;
+  const oset = trimOpen(o === "SB" ? new Set([...rb.sbRs]) : rb.sets[SEATS.indexOf(o)], frac);
+  const S = Math.max(st.stack, 10), Bv = st.fmt !== "reg" && st.coverOpener ? bountyBB() : 0, be = bountyEdge(S, Bv);
+  // Bounty only pays when the hand goes all-in and you win, so it's weighted by how often that happens. Shifts capped at -6%.
+  const tB = Math.max(-0.06, jam ? rp - 0.5 * be : 0.5 * rp - 0.2 * be), tC = Math.max(-0.06, jam ? 0.5 * rp - 0.4 * be : 0.3 * rp - 0.2 * be);
+  document.getElementById("vs-key").innerHTML =
+    `<span><span class="sw" style="background:var(--val)"></span>${jam ? "Jam (value)" : "3-bet value"}</span>` +
+    `<span><span class="sw" style="background:var(--light)"></span>${jam ? "Jam (light)" : "3-bet light"}</span>` +
+    `<span><span class="sw" style="background:var(--call)"></span>Call</span><span><span class="sw" style="background:var(--fold)"></span>Fold</span>` +
+    `<span>· ${jam ? "Under 30bb: 3-bets are all-in jams" : "30bb+: 3-bet 3x in position, 3.5–4x out of position"}</span>` +
+    (st.fmt !== "reg" ? `<label><input type="checkbox" id="vs-cover" ${st.coverOpener ? "checked" : ""}> I cover the opener (bounty counts)</label>` : "") +
+    `<span>· ${rp > 0 || Bv > 0 ? `Adjusted for ${(rp * 100).toFixed(1)}% risk premium` + (Bv > 0 ? ` and a ${Bv.toFixed(1)}bb bounty` : "") : "Unadjusted chip-EV ranges"}</span>`;
+  const vc = document.getElementById("vs-cover"); if (vc) vc.onchange = () => { st.coverOpener = vc.checked; renderVs(); lookup(q.value); };
+  const wrap = document.getElementById("vs-grids"); wrap.innerHTML = "";
+  gridCard(wrap, `${o} open range`, `${pct(oset)}% at ${rb.label}`, null, h => oset.has(h) ? { color: "var(--open)" } : null);
+  SEATS.slice(SEATS.indexOf(o) + 1).forEach(r => {
+    const s0 = vsSpot(bucket, o, r, oset); if (!s0) return;
+    const s = adjustResp(s0, oset, tB, r === "BB" ? tC : Math.max(-0.04, tC));   // cold callers widen less: players behind
+    const act = jam ? "Jam" : "3B", sg = x => (x >= 0 ? "+" : "") + x.toFixed(1);
+    const delta = (Math.abs(s.d3) >= 0.05 || Math.abs(s.dc) >= 0.05) ? ` <span style="color:#c9b23a">(${sg(s.d3)} / ${sg(s.dc)})</span>` : "";
+    const meta = `${jam ? "jam" : "3-bet"} ${((cnt(s.val) + cnt(s.light)) / 13.26).toFixed(1)}% · call ${pct(s.call)}%${delta}` +
+                 (r !== "SB" && r !== "BB" && r !== "BTN" ? " · drop weakest calls (players behind)" : "");
+    gridCard(wrap, `${r} vs ${o}`, meta, r, h => s.val.has(h) ? { color: "var(--val)", cls: "t-val", act }
+      : s.light.has(h) ? { color: "var(--light)", cls: "t-light", act } : s.call.has(h) ? { color: "var(--call)", cls: "t-call", act: "Call" } : null);
+  });
+}
+
+function renderPf() {
+  STORE.pf = {}; CARDS.pf = [];
+  const S = Math.min(20, Math.max(3, st.stack)), B = bountyBB(), rp = riskPremium() / 100;
+  const ban = document.getElementById("pf-banner");
+  const key = [S, B.toFixed(2), st.pc, st.cc, rp.toFixed(4)].join("|");
+  const r = PF_CACHE[key] || (PF_CACHE[key] = solvePF(S, { bounty: B, pc: st.pc, cc: st.cc, rp }));
+  const pushSets = SEATS.slice(0, 7).map(s => r.push[s]);
+  const callSets = SEATS.slice(0, 7).map(s => r.call[s].BB);
+  // Combined chart only works when each later seat's range contains the earlier ones.
+  const brokenCombos = sets => { let c = 0; for (let i = 1; i < sets.length; i++) sets[i - 1].forEach(h => { if (!sets[i].has(h)) c += combos(h); }); return c; };
+  const nested = brokenCombos(pushSets) <= 24 && brokenCombos(callSets) <= 24;
+  const flat = cnt(pushSets[0]) >= 0.85 * cnt(pushSets[5]);          // UTG about as wide as BTN: combined chart would be one color
+  const view = st.pfView === "auto" ? (nested && !flat ? "combined" : "seat") : st.pfView;
+  document.getElementById("pf-combined").classList.toggle("hidden", view !== "combined");
+  document.getElementById("pf-seat").classList.toggle("hidden", view !== "seat");
+  document.querySelectorAll("#pf-view button").forEach(b => b.classList.toggle("on", b.dataset.v === st.pfView));
+  const warn = [];
+  if (st.stack > 20) warn.push(`Push/fold applies at about 20bb or less. Showing <b>20bb</b>. Above that, open-raise from the RFI tab and rejam from vs Open.`);
+  if (flat && nested) warn.push(`Every seat shoves about the same range here, so the combined chart would be a single color. ${st.pfView === "combined" ? "Switch to <b>By seat</b>." : "Showing each seat separately."}`);
+  if (!nested) warn.push(`Later seats are <b>not</b> wider than earlier ones here, so the combined chart can't show these ranges. ${st.pfView === "combined" ? "Switch to <b>By seat</b>." : "Showing each seat separately."}`);
+  const avgCall = callSets.reduce((a, x) => a + cnt(x), 0) / 7 / 13.26;
+  if (B > 0 && avgCall > 70) warn.push(`The <b>${B.toFixed(1)}bb</b> bounty is large next to a ${S}bb stack, so a player who covers you should call with almost anything (${avgCall.toFixed(0)}% on average). Shoving can't win by fold equity any more, so every seat shoves the same pure-value range. Check <b>Starting stack is now</b>: it's the starting stack in today's big blinds, not your stack.`);
+  ban.classList.toggle("hidden", !warn.length); ban.innerHTML = warn.join("<br>");
+  if (view === "combined") {
+    chainCard(document.getElementById("g-push"), document.getElementById("pf-push-legend"), "pf", SEATS.slice(0, 7), pushSets);
+    chainCard(document.getElementById("g-call"), document.getElementById("pf-call-legend"), "pf", SEATS.slice(0, 7).map(s => "vs " + s), callSets);
+  } else {
+    const sw = document.getElementById("pf-seat"); sw.innerHTML = "";
+    const small = (title, meta, set, color) => {
+      const card = document.createElement("div"); card.className = "card";
+      card.innerHTML = `<h2>${title}</h2><div class="meta">${meta}</div>`;
+      const g = document.createElement("div"); g.className = "grid resp"; card.appendChild(g);
+      ALL.forEach(h => mkCell(g, h, set.has(h) ? color : null, !set.has(h), STORE.pf)); sw.appendChild(card);
+    };
+    SEATS.slice(0, 7).forEach((s, i) => small(`${s} shoves`, `${pct(pushSets[i])}%`, pushSets[i], "var(--val)"));
+    SEATS.slice(0, 7).forEach((s, i) => small(`BB calls ${s}`, `${pct(callSets[i])}%`, callSets[i], "var(--call)"));
+    small("SB calls BTN", `${pct(r.call.BTN.SB)}% · BB still behind`, r.call.BTN.SB, "var(--call)");
+  }
+  const sb = r.call.BTN.SB, g = document.getElementById("g-sbcall"); g.innerHTML = "";
+  ALL.forEach(h => mkCell(g, h, sb.has(h) ? "var(--call)" : null, !sb.has(h), STORE.pf));
+  document.getElementById("pf-sbcall-meta").textContent = `${pct(sb)}% · BB still to act behind you`;
+  document.getElementById("pf-info").innerHTML =
+    `<span class="pill">Stack <b>${S}bb</b></span><span class="pill">Risk premium <b>${(rp * 100).toFixed(1)}%</b></span>` +
+    (st.fmt !== "reg" ? `<span class="pill">Bounty <b>${B.toFixed(1)}bb</b></span>
+      <label class="sub"><input type="checkbox" id="pf-pc" ${st.pc ? "checked" : ""}> shover collects bounty when winning (shover covers)</label>
+      <label class="sub"><input type="checkbox" id="pf-cc" ${st.cc ? "checked" : ""}> caller collects bounty when winning (caller covers)</label>` : "");
+  const pcb = document.getElementById("pf-pc"), ccb = document.getElementById("pf-cc");
+  if (pcb) pcb.onchange = () => { st.pc = pcb.checked; renderPf(); lookup(q.value); };
+  if (ccb) ccb.onchange = () => { st.cc = ccb.checked; renderPf(); lookup(q.value); };
+  CARDS.pf = SEATS.slice(0, 7).map((s, i) => ({ label: "Shove " + s, f: h => pushSets[i].has(h) ? ["t-val", "Yes"] : null }))
+    .concat(SEATS.slice(0, 7).map((s, i) => ({ label: "BB vs " + s, f: h => callSets[i].has(h) ? ["t-call", "Call"] : null })))
+    .concat([{ label: "SB vs BTN", f: h => sb.has(h) ? ["t-call", "Call"] : null }]);
+}
+
+/* ========= bounty calc ========= */
+function renderCalc() {
+  const B = bountyBB(), rpAuto = riskPremium();
+  const bIn = document.getElementById("c-bounty"), rpIn = document.getElementById("c-rp");
+  if (!bIn.dataset.touched) bIn.value = B.toFixed(1);
+  if (!rpIn.dataset.touched) rpIn.value = rpAuto.toFixed(1);
+  document.getElementById("c-bounty-auto").textContent = `(auto: ${B.toFixed(1)})`;
+  const pot = +document.getElementById("c-pot").value, call = +document.getElementById("c-call").value;
+  const bv = st.fmt !== "reg" && document.getElementById("c-cover").checked ? +bIn.value : 0, rp = +rpIn.value;
+  const req0 = call / (pot + call) * 100 + rp, req1 = call / (pot + call + bv) * 100 + rp;
+  document.getElementById("c-req0").textContent = req0.toFixed(1) + "%";
+  document.getElementById("c-req1").textContent = req1.toFixed(1) + "%";
+  document.getElementById("c-explain").textContent = st.fmt === "reg"
+    ? `Call ${call}bb to win ${(pot + call).toFixed(1)}bb, plus ${rp.toFixed(1)}% risk premium.`
+    : `The bounty adds ${bv.toFixed(1)}bb to what you win, so you need ${(req0 - req1).toFixed(1)} points less equity.`;
+  // reference table: BB facing shoves
+  const rows = [8, 10, 12, 15, 20, 25];
+  const head = `<tr><th>Shove size</th><th class="num">No bounty</th>${st.fmt !== "reg" ? '<th class="num">With bounty (you cover)</th>' : ""}<th>Calls vs a ~25% shove range</th></tr>`;
+  const SHV = parse("22+, A2s+, K8s+, Q9s+, J9s+, T9s, A7o+, KTo+, QJo"), shvW = cnt(SHV);
+  const eqVs = ALL.map((h, i) => { let e = 0; SHV.forEach(x => e += W[IDX[x]] * M[i * 169 + IDX[x]]); return e / shvW; });
+  const example = req => {
+    const calls = ALL.filter((h, i) => eqVs[i] * 100 >= req), c = calls.reduce((a, h) => a + combos(h), 0);
+    const worst = calls.slice().sort((a, b) => eqVs[IDX[a]] - eqVs[IDX[b]]).slice(0, 4).join(", ");
+    return `${(c / 13.26).toFixed(0)}% of hands` + (worst ? ` · weakest calls: ${worst}` : "");
+  };
+  document.getElementById("ref-table").innerHTML = head + rows.map(s => {
+    const p = s + 2.5 - 1, c = s - 1;            // BB already has 1bb in
+    const r0 = c / (p + c) * 100 + rp, r1 = c / (p + c + (st.fmt !== "reg" ? B : 0)) * 100 + rp;
+    return `<tr><td>${s}bb</td><td class="num">${r0.toFixed(1)}%</td>${st.fmt !== "reg" ? `<td class="num">${r1.toFixed(1)}%</td>` : ""}<td>${example(st.fmt !== "reg" ? r1 : r0)}</td></tr>`;
+  }).join("");
+  document.getElementById("ref-meta").textContent = `Folded to the shover, you're in the BB with ${rp.toFixed(1)}% risk premium` + (st.fmt !== "reg" ? ` and a ${B.toFixed(1)}bb bounty.` : ".");
+}
+["c-pot", "c-call", "c-cover", "c-bounty", "c-rp"].forEach(id => document.getElementById(id).addEventListener("input", e => {
+  if (id === "c-bounty" || id === "c-rp") e.target.dataset.touched = "1"; renderCalc();
+}));
+
+/* ========= controls ========= */
+function seg(id, keyName, after) {
+  document.querySelectorAll(`#${id} button`).forEach(b => b.onclick = () => {
+    st[keyName] = b.dataset.v;
+    document.querySelectorAll(`#${id} button`).forEach(x => x.classList.toggle("on", x === b));
+    after && after(); renderAll();
+  });
+}
+seg("fmt", "fmt", () => {
+  document.body.classList.toggle("reg", st.fmt === "reg"); document.body.classList.toggle("pko", st.fmt === "pko");
+  ["c-bounty", "c-rp"].forEach(id => delete document.getElementById(id).dataset.touched);
+});
+seg("struct", "struct", () => delete document.getElementById("c-rp").dataset.touched);
+seg("stage", "stage", () => {
+  delete document.getElementById("c-rp").dataset.touched;
+  const fl = document.getElementById("fieldleft"); if (!fl.dataset.touched) fl.value = FIELD_DEFAULT[st.stage];
+  delete document.getElementById("c-bounty").dataset.touched;
+});
+["startbb", "mult", "fieldleft"].forEach(id => document.getElementById(id).addEventListener("input", e => {
+  if (id === "fieldleft") e.target.dataset.touched = "1";
+  delete document.getElementById("c-bounty").dataset.touched; renderAll();
+}));
+
+document.querySelectorAll("#pf-view button").forEach(b => b.onclick = () => { st.pfView = b.dataset.v; renderPf(); lookup(q.value); });
+const slider = document.getElementById("stack");
+let sliderTimer;
+function setStack(v) {
+  st.stack = Math.max(5, Math.min(100, v)); slider.value = st.stack;
+  document.getElementById("stackv").textContent = st.stack + "bb";
+  clearTimeout(sliderTimer); sliderTimer = setTimeout(renderAll, st.tab === "pf" ? 90 : 0);
+}
+slider.addEventListener("input", () => setStack(+slider.value));
+
+const openersEl = document.getElementById("openers");
+OPENERS.forEach(o => { const b = document.createElement("button"); b.dataset.o = o; b.textContent = o + " opens"; b.onclick = () => setOpener(o); openersEl.appendChild(b); });
+function setOpener(o) { st.opener = o; [...openersEl.children].forEach(b => b.classList.toggle("on", b.dataset.o === o)); renderVs(); lookup(q.value); }
+
+const TABS = ["rfi", "vs", "pf", "calc", "notes"], LOOK = ["rfi", "vs", "pf"];
+function setTab(t) {
+  st.tab = t;
+  document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x.dataset.tab === t));
+  TABS.forEach(x => document.getElementById("tab-" + x).classList.toggle("hidden", x !== t));
+  openersEl.classList.toggle("hidden", t !== "vs");
+  q.classList.toggle("hidden", !LOOK.includes(t)); document.getElementById("result").classList.toggle("hidden", !LOOK.includes(t));
+  renderAll();
+}
+document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => setTab(b.dataset.tab));
+
+function renderAll() {
+  const b = RFI[rfiBucket(st.stack)];
+  document.getElementById("bucket").innerHTML = st.stack < 20 ? "<b>Push/fold zone</b>" : `Charts: <b>${b.label}</b>` + (st.stack < 30 ? " · 3-bets are jams" : "");
+  document.getElementById("riskpill").innerHTML = `Risk premium <b>${riskPremium().toFixed(1)}%</b>` + (st.fmt !== "reg" ? ` · Bounty <b>${bountyBB().toFixed(1)}bb</b> (${bountyStacks().toFixed(2)} starting stacks)` : "");
+  renderRfi(); renderVs();
+  if (st.tab === "pf") renderPf();
+  renderCalc();
+  lookup(q.value);
+}
+
+/* ========= lookup ========= */
+function norm(s) {
+  s = s.trim().toUpperCase().replace(/10/g, "T"); if (s.length < 2) return null;
+  let a = R.indexOf(s[0]), b = R.indexOf(s[1]); if (a < 0 || b < 0) return null;
+  if (a === b) return R[a] + R[a]; if (a > b) [a, b] = [b, a];
+  const suf = (s[2] || "").toLowerCase(); if (suf !== "s" && suf !== "o") return null;
+  return R[a] + R[b] + suf;
+}
+function lookup(raw) {
+  if (!LOOK.includes(st.tab)) return;
+  document.querySelectorAll(".cell.hl").forEach(c => c.classList.remove("hl"));
+  const res = document.getElementById("result"), h = norm(raw || "");
+  if (!h) { res.className = "sub"; res.textContent = (raw || "").trim() ? "Use format like AKs, KTo, 77" : "Type a hand or click a cell"; return; }
+  res.className = ""; (STORE[st.tab][h] || []).forEach(c => c.classList.add("hl"));
+  res.innerHTML = `<b>${h}</b>&nbsp; ` + CARDS[st.tab].map(c => { const r = c.f(h); return `<span class="tag ${r ? r[0] : "no"}">${c.label}${r ? ": " + r[1] : ""}</span>`; }).join("");
+}
+q.addEventListener("input", e => lookup(e.target.value));
+
+document.addEventListener("keydown", e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const inField = document.activeElement && document.activeElement.tagName === "INPUT" && document.activeElement !== slider;
+  if (e.key === "[" || e.key === "]") { e.preventDefault(); const i = TABS.indexOf(st.tab), n = TABS.length; setTab(TABS[(i + (e.key === "]" ? 1 : n - 1)) % n]); return; }
+  if (inField && document.activeElement !== q) return;
+  if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && st.tab === "vs") { e.preventDefault(); const i = OPENERS.indexOf(st.opener), n = OPENERS.length; setOpener(OPENERS[(i + (e.key === "ArrowRight" ? 1 : n - 1)) % n]); return; }
+  if (e.key === "-" || e.key === "=" || e.key === "+") { e.preventDefault(); setStack(st.stack + (e.key === "-" ? -1 : 1)); return; }
+  if (e.key === "Escape") { q.value = ""; lookup(""); q.blur(); return; }
+  if (document.activeElement !== q && LOOK.includes(st.tab) && /^[2-9akqjtAKQJT]$/.test(e.key)) { q.value = ""; q.focus(); }
+});
+
+setOpener("UTG");
+setTab("rfi");
+</script>
+</body>
+</html>
