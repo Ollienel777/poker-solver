@@ -426,7 +426,7 @@ Each street starts at about 200 buckets, tuned against the preflop memory budget
 
 ### Multiway pots
 
-At an 8-handed table many preflop lines reach 3- or 4-way flops, and the 4bb of antes in C and D make that more common. The exact postflop solver is heads-up only, but the abstracted game still has to play those pots. The options and a recommendation are in the multiway decision issue. Whichever option is chosen, the abstract tree builder should handle any player count from the start: that is cheap now and expensive to add later.
+At an 8-handed table many preflop lines reach 3- or 4-way flops, and the 4bb of antes in C and D make that more common. The exact postflop solver is heads-up only, but the abstracted game still has to play those pots. They are played on a minimal tree (DECISIONS D27): one abstract postflop builder serves any number of players, and each street's sizing follows how many players start it, `[abstract_postflop]` for two and `[abstract_postflop.multiway]`, one bet size and no raises, for three or more. A 3-way flop that is heads-up by the turn plays the heads-up sizing from the turn on. M8 measures what this costs at 8 players; if it is too much, pots of four or more check down to the river instead.
 
 ### Checkpoints
 
