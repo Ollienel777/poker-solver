@@ -785,4 +785,45 @@ The push-or-fold test (DECISIONS P108), `cargo test --release -p pk-preflop --te
 | 30 million | 18 s | 0.026 chips |
 | 100 million | 58 s | 0.0085 chips, 0.085 mbb a hand |
 
-At 100 million iterations the button moves in with 57.9% of hands and the big blind calls with 37.4%, close to the 58% and 37% usually quoted for heads-up push-or-fold at 10bb. The test itself now runs 500 iterations of tabular CFR and 30 million of the solver, about two minutes.
+At 100 million iterations the button moves in with 57.9% of hands and the big blind calls with 37.4%, close to the 58% and 37% usually quoted for heads-up push-or-fold at 10bb. The test itself now runs 500 iterations of tabular CFR and 30 million of the solver: 81 s on 2026-12-02, the solver 0.025 chips (0.25 mbb) a hand from the equilibrium, the button moving in with 58.1% and the big blind calling 37.7%.
+
+## The runs of the M7 gate
+
+The M7 gate ([#65](https://github.com/Ollienel777/poker-solver/issues/65)) asks for plausible heads-up ranges against a chart recorded by hand, within the tolerance written on the issue before the run (5 points on the button's opening and the big blind's defending frequencies); checkpoints that resume after a kill; and the memory and time per iteration, extrapolated to 8 players. The chart ([#64](https://github.com/Ollienel777/poker-solver/issues/64)) is not recorded yet, so the first part waits on it; these are the runs it will be read from.
+
+### Heads-up, two seeds
+
+`configs/hu.toml` on the 200-bucket files, rebuilt for the run with M6's defaults to M6's three hashes (river `6787e8d687caf6f1` in 8.1 s, flop `aeaa2ce5f0cdaa3f` in 3m 05s and turn `9bce939f311ec53b` in 12m 54s, both slowed by a test suite running alongside). 500 million iterations each, on 16 threads, with the default epochs (a million iterations, the first 40 discounted) and a checkpoint every 50 million, on 2026-12-02:
+
+```bash
+target/release/solver solve-preflop --config hu --iterations 500000000 --report-every 50000000 --checkpoint-every 50000000 --seed 1 --checkpoint-dir runs/gate-hu-seed1
+```
+
+| | Seed 1 | Seed 2 |
+| --- | --- | --- |
+| Time | 10m 33s, 789,500 iterations a second | 10m 30s, 793,300 a second |
+| Peak resident memory | 296.5 MB, the bucket files' mapped pages included | 296.1 MB |
+| Strategy change, 50 to 100 million | 0.1395 | |
+| 200 to 250 million | 0.0343 | |
+| 450 to 500 million | 0.0173 | 0.0141 |
+| Button at the root: fold, limp, raise to 2.5bb | 6.16%, 35.74%, 58.10% | 6.13%, 36.19%, 57.68% |
+| Big blind against the open: fold, call, 3-bet to 10bb | 29.97%, 51.93%, 18.10% | 29.38%, 52.40%, 18.21% |
+| Big blind against a limp: check, raise to 3.5bb | 59.03%, 40.97% | 58.90%, 41.10% |
+
+The change is `pk_preflop::distance` between successive strategy files (DECISIONS P110); it falls roughly as one over the iterations, and flattens near 0.015 a step by 500 million. Between the two seeds at 500 million the distance is 0.1621, 53% of it at the root and 25% at the big blind's answer to the open: classes that are close to indifferent between limping and raising, or calling and 3-betting, settle differently from run to run, while every frequency over the range agrees within 0.6 of a point. The button opens 93.8% of hands (93.9% with seed 2), and the big blind defends 70.0% of the time against the open (70.6%). The chart will say how close that is.
+
+### Resuming after a kill
+
+`cargo test --release -p pk-cli --test preflop a_multithreaded -- --ignored --nocapture`, on 2026-12-02: `solve-preflop` on 8 threads on hand categories, killed with no warning once its checkpoint at 6 million iterations was written, resumed to 10 million. The resume read the checkpoint at 6,000,000 iterations; the strategy moved 0.2563 between 2 and 4 million and 0.0849 between 8 and 10 million; and the root's average strategy ended 0.3841 from an unbroken run's, when two unbroken runs were 0.3486 apart. On one thread, the fast suite's test holds a killed and resumed run to the run straight through, bit for bit.
+
+### Time and memory at 8 players
+
+Memory is counted without building the game (#60 above): at 200 buckets a street, 186.5 GB for A, 644.2 GB for B, 14.9 GB for C and 149.9 GB for D, against 2.8 MB heads-up. Only C fits on this machine, and only on the 9 buckets of hand categories, at 3.97 GB resident; it was timed on 16 threads for speed alone, since play in 3+-way pots is checked only in M8 ([#66](https://github.com/Ollienel777/poker-solver/issues/66)):
+
+| Game | Strategy pass | Iterations a second | Per iteration, thread time |
+| --- | --- | --- | --- |
+| HU, 200 buckets | every iteration | 790,000 | 20 µs, 2 seats |
+| C, 8-handed, 9 buckets | every iteration | 216 | 74 ms |
+| C, 8-handed, 9 buckets | every 10,000th | 122,000 | 131 µs, 8 seats |
+
+At 8 players a strategy pass that follows every other seat's actions walks much of the 571,659 preflop decisions, about 9 ms a pass, so M8 must run it rarely, as Pluribus does every 10,000 iterations (DECISIONS P105); the regret passes cost about 16 µs a seat. Extrapolated: config A's lines are longer than C's, with more of them multiway, so an A iteration should cost a few times C's, perhaps 30,000 to 60,000 iterations a second on 16 threads, if its 187 GB fit in memory. A billion iterations would then take 5 to 10 hours; memory, not time, is what M8 has to cut first.
