@@ -618,6 +618,7 @@ dependencies = [
  "pk-core",
  "pk-game",
  "pk-postflop",
+ "pk-preflop",
  "rayon",
  "serde",
  "serde_json",
@@ -667,6 +668,12 @@ dependencies = [
 [[package]]
 name = "pk-preflop"
 version = "0.1.0"
+dependencies = [
+ "pk-abstraction",
+ "pk-core",
+ "pk-game",
+ "thiserror",
+]
 
 [[package]]
 name = "pkg-config"

@@ -123,10 +123,17 @@ river = { bets = [0.33, 0.75], raises = [3.0], allin = true }
 max_raises = 3           # raises per street after the opening bet, all-in raises included
 allin_threshold = 0.67   # a bet or raise that would commit more than 67% of the stack goes all-in
 
-[abstract_postflop]      # the small tree inside the preflop solve
+[abstract_postflop]      # the small tree inside the preflop solve, on a street two players start
 bets = [0.75]
 raises = [3.0]
 allin = true
+max_raises = 3
+allin_threshold = 0.67
+
+[abstract_postflop.multiway]   # a street three or more players start (DECISIONS D27)
+bets = [0.75]
+raises = []
+allin = false
 ```
 
 Postflop bets are fractions of the pot, and raises go to a multiple of the bet faced. `allin = true` adds all-in as one more bet and one more raise. Two rules apply to every street (DECISIONS P15). `max_raises` caps the raises on a street after its opening bet, and 0 means no raises. `allin_threshold` turns into all-in any bet or raise that would leave a player with more than that fraction of the effective stack put in; 1 turns nothing. All sizes are placeholders to tune.
@@ -162,7 +169,7 @@ Button (Mississippi) straddles are not modelled (DECISIONS D15). They can't be d
   - `Terminal { street, outcome: Fold { winner } | Showdown, contributions }`
 
   Contributions are the chips each player put in during the tree, and the pot is the root pot plus both. The tree does not depend on the cards. A chance node has one child, the betting that follows whatever card falls, and the solver keeps per-card data itself.
-- **Two builders.** The heads-up postflop builder (`pk_game::tree`, M3) takes the root street, the pot, the effective stack and a `PostflopSizing`. That is `[postflop]`, or `[abstract_postflop]` repeated on every street. The N-player preflop builder (`pk_game::preflop`, M7) takes a config and reads its forced bets and `[preflop]`. Both use the rules in `pk_game::rules`, which never assume two players: whole-chip rounding, the minimum raise, the all-in conversions, the raise cap and duplicate removal.
+- **Three builders.** The heads-up postflop builder (`pk_game::tree`, M3) takes the root street, the pot, the effective stack and a `PostflopSizing`, which is `[postflop]`. The N-player preflop builder (`pk_game::preflop`, M7) takes a config and reads its forced bets and `[preflop]`. The abstract postflop builder (`pk_game::abstract_tree`, M7) makes the small tree inside the preflop solve for 2 to 9 players from the flop, with `[abstract_postflop]` on a street two players start and `[abstract_postflop.multiway]` on one that three or more start (DECISIONS D27, P99). At two players it is node for node the heads-up postflop tree of `[abstract_postflop]`, and it can count a tree's nodes without building it. All three use the rules in `pk_game::rules`, which never assume two players: whole-chip rounding, the minimum raise, the all-in conversions, the raise cap and duplicate removal.
 - **Preflop rules.** The `pk_game::preflop` module documentation states them precisely (DECISIONS D26, P97). In short:
   - Players act in the order the forced bets give. Facing only the blinds, a player folds or raises, except that a player who posted a blind smaller than the effective blind may complete. A player with nothing to call checks or raises.
   - A node has at most one raise, sized by how many came before it. The open goes to `open` × the effective blind (`open_sb` from the SB), or over limpers to `open` + `iso_per_limper` per limper. The 3-bet goes to `threebet_ip` or `threebet_oop` × the raise faced, by whether the 3-bettor acts after the opener once the flop is dealt, and every later raise to `fourbet` ×.
@@ -419,11 +426,14 @@ Each street starts at about 200 buckets, tuned against the preflop memory budget
 
 ## preflop
 
-**The abstracted game.**
+**The abstracted game** (`pk_preflop::game`, DECISIONS P99 to P102).
 
-- A preflop information set is (169 class, preflop node).
-- A postflop information set is (street bucket, node) in the small abstract tree attached to each preflop line that sees a flop.
-- Storage is dense arrays indexed by node and bucket, with offsets computed from the tree. There are no hash maps.
+- The game is the config's preflop tree with, under each line that ends at a flop, a chance node that deals the flop and the abstract postflop tree of the players who see it, built from their pot and chips behind. Flops with the same players, pot and stack share one tree's shape, but each has nodes and regrets of its own. A line that ends all-in before the flop is a showdown on the deal's five cards.
+- A preflop information set is (169 class, preflop node). A postflop information set is (street bucket, node): the class and earlier buckets are forgotten, while the node carries the whole public line.
+- Storage is dense. Each decision owns a row of regrets per class or bucket, as long as its actions, at an offset in one array given by pre-order, and each preflop decision owns a row of strategy sums in a second array. A node's index finds its rows; there are no hash maps.
+- Payoffs count from the start of the hand, antes and blinds included, and sum to minus the rake over the seats. The rake is the postflop solver's, taken only once the flop is dealt, so an all-in before the flop is raked. At a fold the uncalled part of the winner's bet comes back unraked, and at a showdown the best hands split the pot.
+- **Buckets.** The card abstraction is a trait, `CardAbstraction` (P101). `BucketFiles` maps M6's `flop.pkb`, `turn.pkb` and `river.pkb` from one folder, about 277 MB shared between processes, and gives a hand's bucket on a street by `BucketFile::bucket_of`; each street's bucket count, from its file's header, sizes that street's rows. Tests use `HandCategories`, the category of the best five cards, which needs no file. The solver deals every card of a hand before it walks the game, so each player's bucket on each street is looked up once a deal, and a showdown is decided by the real cards: buckets limit what a player knows, not what it wins.
+- **Memory.** `GameSize::of` counts the game from the preflop tree and the abstract trees' counts without building it, and `Game::new` refuses a game whose estimate is over the limit, 10 GB by default (D17), before allocating it. `solver estimate-preflop` prints the estimate ([BENCHMARKS.md](BENCHMARKS.md#the-abstracted-game-60)): 2.8 MB heads-up, and 15 GB to 644 GB for the 8-handed configs at 200 buckets a street.
 
 **Algorithm.** External-sampling MCCFR. Each iteration samples a full deal (every hand and the board) and a traverser. It explores every action of the traverser and samples one action for each other player and for chance. Averaging is linear or discounted.
 
@@ -459,6 +469,7 @@ The binary is `solver`.
 | `estimate --ranges F --board B [--tree T]`, or `--spot P` (the memory estimate only) | M5 |
 | `serve FOLDER [--port 8080] [--max-memory 10] [--ranges reference/ranges] [--trees configs/trees]`: the viewer's page and its JSON, from a folder of solution files, and solves started from the page into it, on 127.0.0.1 only | M5b (DECISIONS D24, D25) |
 | `build-buckets --street flop\|turn\|river [--buckets 200] [--bins 50] [--iterations 100] [--seed 1] [--out buckets] [--threads N] [--force]` | M6 |
+| `estimate-preflop --config a [--buckets buckets] [--max-memory 10]`: the abstracted game's size and the memory a preflop solve would need, counted without building it | M7 |
 | `solve-preflop --config a [--iters N] [--checkpoint-dir D] [--resume]` | M7 |
 | `inspect-preflop --config a --node "UTG r BTN c"` | M7 |
 | `export-ranges --config a --formation BTN_vs_BB_SRP \| --all` | M8 |

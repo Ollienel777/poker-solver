@@ -5,6 +5,7 @@
 pub mod build_buckets;
 pub mod compare;
 pub mod estimate;
+pub mod estimate_preflop;
 pub mod inspect;
 pub mod serve;
 pub mod solve_postflop;

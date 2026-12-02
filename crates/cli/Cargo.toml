@@ -16,6 +16,7 @@ pk-abstraction = { path = "../abstraction" }
 pk-core = { path = "../core" }
 pk-game = { path = "../game" }
 pk-postflop = { path = "../postflop" }
+pk-preflop = { path = "../preflop" }
 rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true

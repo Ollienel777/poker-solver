@@ -201,7 +201,42 @@ pub struct GameConfig {
     /// Sizes for the exact postflop solver.
     pub postflop: PostflopSizing,
     /// Sizes for the small postflop tree inside the preflop solve.
-    pub abstract_postflop: StreetSizing,
+    pub abstract_postflop: AbstractSizing,
+}
+
+/// The sizing of the small postflop tree inside the preflop solve (DECISIONS D27): one sizing
+/// for every street that two players start, another for every street that three or more start,
+/// and the two rules of [`PostflopSizing`] for both.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AbstractSizing {
+    /// Bet sizes on a heads-up street, as fractions of the pot.
+    pub bets: Vec<f64>,
+    /// Raise sizes on a heads-up street.
+    pub raises: Vec<f64>,
+    /// When true, all-in is offered as one more bet and raise on a heads-up street.
+    pub allin: bool,
+    pub max_raises: u32,
+    pub allin_threshold: f64,
+    /// The sizing of a street that three or more players start.
+    pub multiway: StreetSizing,
+}
+
+impl AbstractSizing {
+    /// The sizing of a tree whose streets all start heads-up.
+    pub fn heads_up(&self) -> PostflopSizing {
+        let street = StreetSizing {
+            bets: self.bets.clone(),
+            raises: self.raises.clone(),
+            allin: self.allin,
+        };
+        PostflopSizing::uniform(street, self.max_raises, self.allin_threshold)
+    }
+
+    /// The sizing of a tree whose streets all start with three or more players.
+    pub fn multiway(&self) -> PostflopSizing {
+        PostflopSizing::uniform(self.multiway.clone(), self.max_raises, self.allin_threshold)
+    }
 }
 
 #[derive(Deserialize)]
@@ -216,7 +251,7 @@ struct RawConfig {
     rake: RawRake,
     preflop: PreflopSizing,
     postflop: PostflopSizing,
-    abstract_postflop: StreetSizing,
+    abstract_postflop: AbstractSizing,
 }
 
 #[derive(Deserialize)]
@@ -459,7 +494,14 @@ impl GameConfig {
         }
 
         self.postflop.check("postflop")?;
-        check_street("abstract_postflop", &self.abstract_postflop)?;
+        let abstract_postflop = &self.abstract_postflop;
+        check_street("abstract_postflop", &abstract_postflop.heads_up().flop)?;
+        check_street("abstract_postflop.multiway", &abstract_postflop.multiway)?;
+        let threshold = abstract_postflop.allin_threshold;
+        if !(threshold > 0.0 && threshold <= 1.0) {
+            let reason = format!("is {threshold}; it must be more than 0 and at most 1");
+            return Err(invalid("abstract_postflop.allin_threshold", reason));
+        }
         Ok(())
     }
 
@@ -570,6 +612,38 @@ mod tests {
         }
         let zero = CONFIG_C.replacen("iso_per_limper = 1.0", "iso_per_limper = 0.0", 1);
         assert!(GameConfig::from_toml(&zero).is_ok());
+    }
+
+    #[test]
+    fn the_abstract_tree_has_two_rules_and_a_multiway_sizing() {
+        let config = load("a");
+        let sizing = &config.abstract_postflop;
+        assert_eq!((sizing.max_raises, sizing.allin_threshold), (3, 0.67));
+        assert_eq!(sizing.multiway.bets, [0.75]);
+        assert!(sizing.multiway.raises.is_empty() && !sizing.multiway.allin);
+        assert_eq!(sizing.heads_up().river.raises, [3.0]);
+        assert!(sizing.multiway().turn.raises.is_empty());
+
+        let multiway = "[abstract_postflop.multiway]  # a street three or more players start: \
+                        one bet, no raises (D27)\nbets = [0.75]";
+        assert_eq!(
+            rejected_field(multiway, &multiway.replace("[0.75]", "[]")),
+            "abstract_postflop.multiway.bets"
+        );
+        let threshold = "allin_threshold = 0.67\n\n[abstract_postflop.multiway]";
+        assert_eq!(
+            rejected_field(threshold, &threshold.replace("0.67", "1.5")),
+            "abstract_postflop.allin_threshold"
+        );
+        // The rules are required, and the multiway sizing too.
+        for missing in ["max_raises = 3          # as [postflop]\n", multiway] {
+            let text = CONFIG_C.replacen(missing, "", 1);
+            assert_ne!(text, CONFIG_C);
+            assert!(matches!(
+                GameConfig::from_toml(&text),
+                Err(ConfigError::Toml(_))
+            ));
+        }
     }
 
     #[test]

@@ -36,7 +36,14 @@ river = { bets = [0.33, 0.75], raises = [3.0], allin = true }
 max_raises = 3          # raises per street after the opening bet, all-in raises included
 allin_threshold = 0.67  # a bet or raise that would commit more than 67% of the stack goes all-in
 
-[abstract_postflop]     # the small tree inside the preflop solve
+[abstract_postflop]     # the small tree inside the preflop solve, on a street two players start
 bets = [0.75]
 raises = [3.0]
 allin = true
+max_raises = 3          # as [postflop]
+allin_threshold = 0.67
+
+[abstract_postflop.multiway]  # a street three or more players start: one bet, no raises (D27)
+bets = [0.75]
+raises = []
+allin = false

@@ -749,3 +749,17 @@ cargo test -p pk-game --lib preflop::tests::node_counts_for_every_config
 The 8-handed trees are large because every player facing a raise may cold-call, so a line can collect callers in any combination before the next raise reopens the action. Most of their lines that see a flop are 3-way or bigger: 587,112 of A's 767,760. The abstracted game hangs a postflop tree under every flop (#60), so these counts, not the preflop tree itself, set the 8-handed memory; M8 measures it ([#58](https://github.com/Ollienel777/poker-solver/issues/58), DECISIONS D27).
 
 Config B has no all-in. At 200bb the 40% threshold is 80bb: the open is 2.5bb, the 3-bet 10bb out of position, the 4-bet 23bb and the 5-bet 2.3 × 23 = 52.9bb, and after the 5-bet the cap of four raises leaves fold or call (DECISIONS P97). In D the straddle doubles every size, so its 5-bet passes the threshold and goes all-in. Config C sees far fewer flops than A for the same reason: with a 2bb straddle and 4bb of antes, its 4-bets and 5-bets reach 40% of a 99.5bb stack and end as all-ins.
+
+## The abstracted game (#60)
+
+`solver estimate-preflop --config C` with no bucket files, so at the default of 200 buckets on each street: the preflop tree with an abstract postflop tree under each flop (DECISIONS D27, P99), counted without building it, and the memory a solve would need by the sizes of the game's types (P102). Each count takes about a second.
+
+| Config | Flops | Distinct postflop trees | Postflop decisions | Game nodes | Regrets | Strategy sums | Memory |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| HU | 7 | 7 | 1,310 | 3,691 | 652,163 | 4,563 | 2.8 MB |
+| A | 767,760 | 977 | 105,044,638 | 291,243,000 | 42,520,825,117 | 453,780,717 | 186.52 GB |
+| B | 1,292,769 | 1,370 | 371,578,226 | 927,722,155 | 149,634,575,517 | 453,780,717 | 644.23 GB |
+| C | 37,424 | 591 | 7,149,732 | 20,745,947 | 3,063,144,598 | 199,545,398 | 14.87 GB |
+| D | 571,636 | 1,505 | 83,754,880 | 231,808,502 | 33,993,846,821 | 453,817,221 | 149.87 GB |
+
+Regrets are 4 bytes each and strategy sums 8, and the regrets are over 90% of every 8-handed game. Heads-up, the game is small enough that the solve is bound by time, not memory. At 8 players it is 1.5 (C) to 64 (B) times the local limit of 10 GB before any compression, so M8 has to shrink it: fewer buckets on the turn and river, a smaller abstract tree, cold calls cut from the preflop tree, or 16-bit regrets. B's game is the largest because its 200bb stacks leave room for more postflop bets, and without an all-in before the flop (#59 above) every one of its lines that reaches a fourth raise sees a flop.

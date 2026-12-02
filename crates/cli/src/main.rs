@@ -21,6 +21,7 @@ mod commands;
 mod format;
 mod json;
 mod limits;
+mod preflop_input;
 mod save;
 mod server;
 mod spot_input;
@@ -86,6 +87,13 @@ enum Command {
     /// parameters, is damaged, or --force is given. The same parameters give the same file, byte
     /// for byte, on any number of threads.
     BuildBuckets(commands::build_buckets::Args),
+    /// Print the size of a config's abstracted game and the memory a preflop solve would need.
+    ///
+    /// The game is the config's preflop tree with a small postflop tree, of its
+    /// [abstract_postflop] sizes, under every line that sees a flop. The command counts it
+    /// without building it, from the bucket files' counts or the default of 200 a street, prints
+    /// its nodes and the memory item by item, and says whether solve-preflop would refuse it.
+    EstimatePreflop(commands::estimate_preflop::Args),
 }
 
 fn main() -> ExitCode {
@@ -100,6 +108,7 @@ fn main() -> ExitCode {
         Command::Compare(args) => commands::compare::run(&args),
         Command::Serve(args) => commands::serve::run(&args),
         Command::BuildBuckets(args) => commands::build_buckets::run(&args),
+        Command::EstimatePreflop(args) => commands::estimate_preflop::run(&args),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
