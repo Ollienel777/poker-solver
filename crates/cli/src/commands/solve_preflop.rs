@@ -8,7 +8,9 @@
 //! `--checkpoint-every` iterations if given, and at the end, keeping the last two
 //! (`pk_preflop::checkpoint`). `--resume` loads the newest whole one and runs on to
 //! `--iterations` in all. A folder that already holds checkpoints is not written to without
-//! `--resume`, so that one run's checkpoints are never mixed with another's.
+//! `--resume`, so that one run's checkpoints are never mixed with another's. Beside each
+//! checkpoint it writes the strategy file of the same iterations, `strategy-<iterations>.json`,
+//! and prints how far the strategy moved since the last one (`pk_preflop::export`).
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -18,7 +20,9 @@ use clap::Args as ClapArgs;
 use pk_game::Street;
 use pk_postflop::peak_resident_bytes;
 use pk_preflop::checkpoint;
-use pk_preflop::{BucketFiles, CardAbstraction, Game, HandCategories, SolveParams, Solver};
+use pk_preflop::{
+    BucketFiles, CardAbstraction, Game, HandCategories, SolveParams, Solver, StrategyFile, distance,
+};
 
 use crate::format::{bytes, duration, field, thousands, threads};
 use crate::limits::parse_gigabytes;
@@ -251,19 +255,35 @@ pub fn run(args: &Args) -> Result<()> {
     let start = Instant::now();
     let first = solver.iterations();
     let mut last_checkpoint = Instant::now();
-    let save = |solver: &Solver, dir: &PathBuf| -> Result<()> {
-        let started = Instant::now();
-        let path = checkpoint::save(solver, dir, before + start.elapsed())?;
-        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-        println!(
-            "{:>13}  checkpoint {}, {}, written in {}",
-            "",
-            path.display(),
-            bytes(size),
-            duration(started.elapsed())
-        );
-        Ok(())
-    };
+    // The strategy at the last checkpoint, for the change since it (DECISIONS P110).
+    let mut previous: Option<StrategyFile> = dir.as_ref().and_then(|dir| {
+        StrategyFile::load(&dir.join(StrategyFile::file_name(solver.iterations()))).ok()
+    });
+    let save =
+        |solver: &Solver, dir: &PathBuf, previous: &mut Option<StrategyFile>| -> Result<()> {
+            let started = Instant::now();
+            let path = checkpoint::save(solver, dir, before + start.elapsed())?;
+            let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            let strategy = StrategyFile::of(solver);
+            strategy.save(&dir.join(StrategyFile::file_name(solver.iterations())))?;
+            let change = match previous.as_ref() {
+                Some(last) => format!(
+                    "; the strategy {:.4} from {}'s",
+                    distance(last, &strategy)?.mean,
+                    thousands(last.iterations)
+                ),
+                None => String::new(),
+            };
+            println!(
+                "{:>13}  checkpoint {}, {}, written in {}{change}",
+                "",
+                path.display(),
+                bytes(size),
+                duration(started.elapsed())
+            );
+            *previous = Some(strategy);
+            Ok(())
+        };
     while solver.iterations() < args.iterations {
         let at = solver.iterations();
         let mut stop = args
@@ -291,12 +311,12 @@ pub fn run(args: &Args) -> Result<()> {
             && done < args.iterations
             && (due_by_count || due_by_time)
         {
-            save(&solver, dir)?;
+            save(&solver, dir, &mut previous)?;
             last_checkpoint = Instant::now();
         }
     }
     if let Some(dir) = &dir {
-        save(&solver, dir)?;
+        save(&solver, dir, &mut previous)?;
     }
     let elapsed = start.elapsed();
     println!();

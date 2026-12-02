@@ -4,9 +4,11 @@
 
 pub mod build_buckets;
 pub mod compare;
+pub mod compare_preflop;
 pub mod estimate;
 pub mod estimate_preflop;
 pub mod inspect;
+pub mod inspect_preflop;
 pub mod serve;
 pub mod solve_postflop;
 pub mod solve_preflop;

@@ -102,6 +102,20 @@ enum Command {
     /// memory estimate is over --max-memory, and prints a row every --report-every iterations.
     /// On one thread a run is the same every time; on more it is not.
     SolvePreflop(commands::solve_preflop::Args),
+    /// Show a preflop strategy file at one decision: each action's frequency and its 13x13 grid.
+    ///
+    /// The file is one solve-preflop writes beside each checkpoint. --node names the decision by
+    /// its line, such as `BTN r2.5`, folds left out. With --against, --side and --action, it also
+    /// compares the action with a range file's range: both frequencies over the actor's range,
+    /// and a grid of the difference per class.
+    InspectPreflop(commands::inspect_preflop::Args),
+    /// Measure how far apart two preflop strategy files of one config are.
+    ///
+    /// It prints the mean L1 distance between the two strategies over the preflop decisions,
+    /// weighted by how often play reaches each: of two runs with different seeds, the
+    /// seed-to-seed distance; of two files of one run, the change between them. Then it lists
+    /// the decisions that add the most.
+    ComparePreflop(commands::compare_preflop::Args),
 }
 
 fn main() -> ExitCode {
@@ -118,6 +132,8 @@ fn main() -> ExitCode {
         Command::BuildBuckets(args) => commands::build_buckets::run(&args),
         Command::EstimatePreflop(args) => commands::estimate_preflop::run(&args),
         Command::SolvePreflop(args) => commands::solve_preflop::run(&args),
+        Command::InspectPreflop(args) => commands::inspect_preflop::run(&args),
+        Command::ComparePreflop(args) => commands::compare_preflop::run(&args),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

@@ -205,6 +205,8 @@ fn a_multithreaded_solve_killed_without_warning_resumes_from_its_last_checkpoint
         &total.to_string(),
         "--threads",
         "8",
+        "--checkpoint-every",
+        "2000000",
         "--checkpoint-dir",
         arg(&dir),
         "--resume",
@@ -217,6 +219,23 @@ fn a_multithreaded_solve_killed_without_warning_resumes_from_its_last_checkpoint
     );
     assert!(value(&run, "Done").starts_with(&format!("{} iterations in ", thousands(total))));
     assert_eq!(newest_checkpoint(&dir), total);
+
+    // It keeps converging: the strategy moves less between the checkpoints after the resume
+    // than between those before the kill (DECISIONS P110).
+    let strategy = |iterations: u64| {
+        pk_preflop::StrategyFile::load(&dir.join(pk_preflop::StrategyFile::file_name(iterations)))
+            .unwrap()
+    };
+    let before = pk_preflop::distance(&strategy(2_000_000), &strategy(4_000_000))
+        .unwrap()
+        .mean;
+    let after = pk_preflop::distance(&strategy(total - 2_000_000), &strategy(total))
+        .unwrap()
+        .mean;
+    println!(
+        "the strategy moved {before:.4} from 2 to 4 million, {after:.4} in the last 2 million"
+    );
+    assert!(after < before, "{after} against {before}");
 
     // The resumed solve's average strategy is the solve's: next to an unbroken run of as many
     // iterations on as many threads, it is no further than two unbroken runs are from each
@@ -258,4 +277,70 @@ fn thousands(count: u64) -> String {
         text.push(digit);
     }
     text
+}
+
+#[test]
+fn inspect_and_compare_read_the_strategy_files_a_solve_writes() {
+    let dir = scratch("strategy-files");
+    solver(&[
+        "solve-preflop",
+        "--config",
+        "hu",
+        "--categories",
+        "--iterations",
+        "40000",
+        "--threads",
+        "1",
+        "--report-every",
+        "20000",
+        "--checkpoint-every",
+        "20000",
+        "--checkpoint-dir",
+        arg(&dir),
+    ])
+    .succeeded();
+    let first = dir.join("strategy-000000020000.json");
+    let last = dir.join("strategy-000000040000.json");
+    assert!(first.exists() && last.exists());
+
+    let run = solver(&["inspect-preflop", arg(&last), "--node", "BTN r2.5"]).succeeded();
+    assert!(value(&run, "Strategy").starts_with("HU, 40,000 iterations, seed 1, from "));
+    assert_eq!(value(&run, "Node"), "`BTN r2.5`: BB to act");
+    assert!(value(&run, "Range").starts_with("1326.0 of the 1,326 combos reach it"));
+    assert!(value(&run, "Actions").starts_with("f "));
+    assert!(
+        run.stdout.contains(
+            "
+r4, to 10bb: "
+        ),
+        "the 3-bet's grid"
+    );
+    let run = solver(&[
+        "inspect-preflop",
+        arg(&last),
+        "--node",
+        "BTN r2.5",
+        "--against",
+        "reference/ranges/a/BTN_vs_BB_SRP.toml",
+        "--side",
+        "oop",
+        "--action",
+        "c",
+    ])
+    .succeeded();
+    assert!(value(&run, "Against").starts_with("the oop range, BB, of "));
+    assert!(
+        run.stdout
+            .contains("`c` here less the file's range, each class's points")
+    );
+    let message = solver(&["inspect-preflop", arg(&last), "--node", "BTN r9"]).failed(1);
+    assert!(
+        message.contains("the actions there are `f`, `c`, `r2.5`"),
+        "{message}"
+    );
+
+    let run = solver(&["compare-preflop", arg(&first), arg(&last)]).succeeded();
+    assert!(value(&run, "Distance").contains("the mean L1 distance over 10 decisions"));
+    let same = solver(&["compare-preflop", arg(&last), arg(&last)]).succeeded();
+    assert!(value(&same, "Distance").starts_with("0.0000,"));
 }

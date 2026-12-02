@@ -458,8 +458,9 @@ At an 8-handed table many preflop lines reach 3- or 4-way flops, and the 4bb of 
 
 ### Output
 
-- **Strategy.** For each preflop node, a 169 × actions frequency table as JSON.
-- **Range files.** For every line that reaches a heads-up flop, a range file with the reach-weighted ranges. Formations are named `<last aggressor>_vs_<caller>_<pot>`, where pot is SRP, 3BP, 4BP or LP (limped, with the out-of-position player first). For example, `BTN_vs_BB_SRP` or `BB_vs_BTN_3BP`.
+- **Strategy** (`pk_preflop::export`, DECISIONS P110). Beside each checkpoint, `strategy-NNNNNNNNNNNN.json`: for each preflop decision, its line, its actor, its actions and a 169 × actions table of the average strategy. `solver inspect-preflop` prints a decision's frequencies over the actor's range and a 13×13 grid per action, and with `--against` compares an action with a range file's side, as the M7 gate reads a recorded chart.
+- **Convergence.** At each checkpoint `solve-preflop` prints how far the strategy moved since the last: the mean L1 distance over the preflop decisions, weighted by how often play reaches each, of the actor's range's strategies. `solver compare-preflop A B` gives the same distance between any two files, which for two seeds at the same iterations is the seed-to-seed distance the brief's multiway caveat asks for.
+- **Range files** (M8). For every line that reaches a heads-up flop, a range file with the reach-weighted ranges. Formations are named `<last aggressor>_vs_<caller>_<pot>`, where pot is SRP, 3BP, 4BP or LP (limped, with the out-of-position player first). For example, `BTN_vs_BB_SRP` or `BB_vs_BTN_3BP`.
 
 ## cli
 
@@ -475,7 +476,8 @@ The binary is `solver`.
 | `build-buckets --street flop\|turn\|river [--buckets 200] [--bins 50] [--iterations 100] [--seed 1] [--out buckets] [--threads N] [--force]` | M6 |
 | `estimate-preflop --config a [--buckets buckets] [--max-memory 10]`: the abstracted game's size and the memory a preflop solve would need, counted without building it | M7 |
 | `solve-preflop --config a [--buckets buckets \| --categories] [--iterations N] [--threads N] [--seed N] [--discount-every N] [--discount-epochs N] [--strategy-interval N] [--report-every N] [--max-memory 10] [--checkpoint-dir runs/preflop-a] [--checkpoint-minutes 20] [--checkpoint-every N] [--resume \| --no-checkpoints]` | M7 |
-| `inspect-preflop --config a --node "UTG r BTN c"` | M7 |
+| `inspect-preflop FILE [--node "BTN r2.5"] [--against RANGE_FILE --side oop\|ip --action TOKEN]`: a strategy file's decision, its frequencies and grids, and an action against a range file | M7 |
+| `compare-preflop A B [--top 10]`: the reach-weighted distance between two strategy files | M7 |
 | `export-ranges --config a --formation BTN_vs_BB_SRP \| --all` | M8 |
 
 A node path is a space-separated list of actions:
