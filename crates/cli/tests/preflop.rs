@@ -85,3 +85,42 @@ fn estimate_preflop_names_a_config_it_cannot_load() {
         "{message}"
     );
 }
+
+#[test]
+fn solve_preflop_runs_the_heads_up_game_on_hand_categories() {
+    let run = solver(&[
+        "solve-preflop",
+        "--config",
+        "hu",
+        "--categories",
+        "--iterations",
+        "20000",
+        "--report-every",
+        "10,000",
+        "--threads",
+        "1",
+        "--discount-every",
+        "5000",
+    ])
+    .succeeded();
+    assert!(
+        value(&run, "Buckets")
+            .starts_with("9 on the flop, 9 on the turn and 9 on the river, from hand categories")
+    );
+    assert!(value(&run, "Game").starts_with("3,691 nodes; 33,705 regrets and 4,563 strategy sums"));
+    assert!(value(&run, "Solve").starts_with(
+        "20,000 iterations on 1 thread, seed 1; epochs of 5,000 iterations, the first 40 discounted"
+    ));
+    assert!(run.stdout.contains("\n       10,000  "), "a row at 10,000");
+    assert!(value(&run, "Done").starts_with("20,000 iterations in "));
+}
+
+#[test]
+fn solve_preflop_without_bucket_files_says_how_to_build_them() {
+    let empty = scratch("solve-preflop-no-buckets");
+    let message = solver(&["solve-preflop", "--config", "hu", "--buckets", arg(&empty)]).failed(1);
+    assert!(
+        message.contains("build it with `solver build-buckets --street flop --out"),
+        "{message}"
+    );
+}

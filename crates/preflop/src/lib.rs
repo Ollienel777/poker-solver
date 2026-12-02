@@ -2,13 +2,16 @@
 //!
 //! Built in milestones M7 and M8. [`game`] is the abstracted game, the preflop tree with a small
 //! postflop tree under each flop, and the layout of its information sets; [`abstraction`] is
-//! what a player knows of its cards after the flop.
+//! what a player knows of its cards after the flop; [`solve`] is the Monte Carlo CFR that
+//! solves it.
 
 pub mod abstraction;
 pub mod game;
+pub mod solve;
 
 pub use abstraction::{AbstractionError, BucketFiles, CardAbstraction, HandCategories};
 pub use game::{
     Decision, Game, GameError, GameMemory, GameSize, MAX_SEATS, NO_STRATEGY, Node, Round, Terminal,
     TerminalKind,
 };
+pub use solve::{MAX_ACTIONS, SolveError, SolveParams, Solver};

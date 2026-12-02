@@ -436,11 +436,11 @@ Each street starts at about 200 buckets, tuned against the preflop memory budget
 - **Buckets.** The card abstraction is a trait, `CardAbstraction` (P101). `BucketFiles` maps M6's `flop.pkb`, `turn.pkb` and `river.pkb` from one folder, about 277 MB shared between processes, and gives a hand's bucket on a street by `BucketFile::bucket_of`; each street's bucket count, from its file's header, sizes that street's rows. Tests use `HandCategories`, the category of the best five cards, which needs no file. The solver deals every card of a hand before it walks the game, so each player's bucket on each street is looked up once a deal, and a showdown is decided by the real cards: buckets limit what a player knows, not what it wins.
 - **Memory.** `GameSize::of` counts the game from the preflop tree and the abstract trees' counts without building it, and `Game::new` refuses a game whose estimate is over the limit, 10 GB by default (D17), before allocating it. `solver estimate-preflop` prints the estimate ([BENCHMARKS.md](BENCHMARKS.md#the-abstracted-game-60)): 2.8 MB heads-up, and 15 GB to 644 GB for the 8-handed configs at 200 buckets a street.
 
-**Algorithm.** External-sampling MCCFR. Each iteration samples a full deal (every hand and the board) and a traverser. It explores every action of the traverser and samples one action for each other player and for chance. Averaging is linear or discounted.
+**Algorithm** (`pk_preflop::solve`, DECISIONS P103 to P108). External-sampling MCCFR, the algorithm of `pk_cfr::mccfr` on the game's dense rows. Each iteration takes every seat in turn: a strategy pass on a fresh deal, then a regret pass on another. A deal is every hand and the whole board, so chance is sampled once, up front. The regret pass explores every action of its seat and samples one action for each other seat from its current strategy, by class before the flop and by bucket after it. Every draw of iteration `t` comes from stream `t` of the seeded generator, so a run cut into pieces, or resumed, is the run in one. The solver is held to the exact equilibrium of heads-up push or fold at 10bb in a slow test (P108).
 
 - **Average strategy only at preflop nodes.** The preflop strategy is the only one exported. Postflop nodes play their current regret-matched strategy, as in Pluribus, which saves most of the average-strategy memory (DECISIONS P6).
 - **Compact regrets.** Regrets are `i32` in chips with Pluribus's floor, strategy sums `f64`, and iterations weigh linearly by epochs (DECISIONS P103, P104); `i16` with a scale stays an option for M8 if memory requires it. The strategy pass stops at the flop and runs every `strategy_interval` iterations (P105).
-- **Threading.** Threads share the regret arrays and update them with relaxed atomics. A single-thread deterministic mode exists for tests.
+- **Threading.** Threads take iterations from a shared counter and update the shared rows with relaxed atomic loads and stores, without locks (P107). One thread gives the same bits every run, and the tests use it; more do not.
 
 ### Multiway pots
 
@@ -471,7 +471,7 @@ The binary is `solver`.
 | `serve FOLDER [--port 8080] [--max-memory 10] [--ranges reference/ranges] [--trees configs/trees]`: the viewer's page and its JSON, from a folder of solution files, and solves started from the page into it, on 127.0.0.1 only | M5b (DECISIONS D24, D25) |
 | `build-buckets --street flop\|turn\|river [--buckets 200] [--bins 50] [--iterations 100] [--seed 1] [--out buckets] [--threads N] [--force]` | M6 |
 | `estimate-preflop --config a [--buckets buckets] [--max-memory 10]`: the abstracted game's size and the memory a preflop solve would need, counted without building it | M7 |
-| `solve-preflop --config a [--iters N] [--checkpoint-dir D] [--resume]` | M7 |
+| `solve-preflop --config a [--buckets buckets \| --categories] [--iterations N] [--threads N] [--seed N] [--discount-every N] [--discount-epochs N] [--strategy-interval N] [--report-every N] [--max-memory 10]` | M7 |
 | `inspect-preflop --config a --node "UTG r BTN c"` | M7 |
 | `export-ranges --config a --formation BTN_vs_BB_SRP \| --all` | M8 |
 

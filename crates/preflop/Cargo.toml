@@ -7,6 +7,11 @@ publish.workspace = true
 
 [dependencies]
 pk-abstraction = { path = "../abstraction" }
+pk-cfr = { path = "../cfr" }
 pk-core = { path = "../core" }
 pk-game = { path = "../game" }
+rand_chacha.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+rayon.workspace = true

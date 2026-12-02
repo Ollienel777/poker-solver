@@ -94,6 +94,14 @@ enum Command {
     /// without building it, from the bucket files' counts or the default of 200 a street, prints
     /// its nodes and the memory item by item, and says whether solve-preflop would refuse it.
     EstimatePreflop(commands::estimate_preflop::Args),
+    /// Solve a config's preflop game with Monte Carlo CFR, its postflop streets abstracted.
+    ///
+    /// The game is the config's preflop tree with a small postflop tree under every flop, played
+    /// on the bucket files that build-buckets writes. Each iteration deals a hand for every seat
+    /// and updates every seat's regrets in turn. The command prints the game, refuses one whose
+    /// memory estimate is over --max-memory, and prints a row every --report-every iterations.
+    /// On one thread a run is the same every time; on more it is not.
+    SolvePreflop(commands::solve_preflop::Args),
 }
 
 fn main() -> ExitCode {
@@ -109,6 +117,7 @@ fn main() -> ExitCode {
         Command::Serve(args) => commands::serve::run(&args),
         Command::BuildBuckets(args) => commands::build_buckets::run(&args),
         Command::EstimatePreflop(args) => commands::estimate_preflop::run(&args),
+        Command::SolvePreflop(args) => commands::solve_preflop::run(&args),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

@@ -670,8 +670,11 @@ name = "pk-preflop"
 version = "0.1.0"
 dependencies = [
  "pk-abstraction",
+ "pk-cfr",
  "pk-core",
  "pk-game",
+ "rand_chacha",
+ "rayon",
  "thiserror",
 ]
 

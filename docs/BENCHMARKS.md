@@ -763,3 +763,26 @@ Config B has no all-in. At 200bb the 40% threshold is 80bb: the open is 2.5bb, t
 | D | 571,636 | 1,505 | 83,754,880 | 231,808,502 | 33,993,846,821 | 453,817,221 | 149.87 GB |
 
 Regrets are 4 bytes each and strategy sums 8, and the regrets are over 90% of every 8-handed game. Heads-up, the game is small enough that the solve is bound by time, not memory. At 8 players it is 1.5 (C) to 64 (B) times the local limit of 10 GB before any compression, so M8 has to shrink it: fewer buckets on the turn and river, a smaller abstract tree, cold calls cut from the preflop tree, or 16-bit regrets. B's game is the largest because its 200bb stacks leave room for more postflop bets, and without an all-in before the flop (#59 above) every one of its lines that reaches a fourth raise sees a flop.
+
+## The preflop solver (#61)
+
+`solver solve-preflop --config hu --categories`, the heads-up game on hand categories (9 buckets a street, 33,705 regrets), in release, on 2026-12-02. An iteration is two strategy passes and two regret passes, each on its own deal.
+
+| Threads | Iterations | Time | Iterations a second |
+| --- | --- | --- | --- |
+| 1 | 2,000,000 | 25.0 s | 79,900 |
+| 16 | 20,000,000 | 28.0 s | 714,000, falling from 786,000 in the first 5 million |
+
+Sixteen threads run about nine times as fast as one: the 7730U has 8 cores, and the regrets are shared without locks. The speed on the 200-bucket files, whose river table is 246 MB read at random, is the gate's to measure (#65).
+
+The push-or-fold test (DECISIONS P108), `cargo test --release -p pk-preflop --test push_fold -- --ignored --nocapture`, on 16 threads:
+
+| Step | Time | Result |
+| --- | --- | --- |
+| all-in equities of every pair of classes over 134,459 boards | 69 s | AA against KK 0.82 |
+| tabular CFR on the matrix game, 2,000 iterations | 115 s | 2e-6 chips a hand from the equilibrium |
+| the preflop solver, 10 million iterations | 6 s | 0.068 chips, 0.68 mbb a hand |
+| 30 million | 18 s | 0.026 chips |
+| 100 million | 58 s | 0.0085 chips, 0.085 mbb a hand |
+
+At 100 million iterations the button moves in with 57.9% of hands and the big blind calls with 37.4%, close to the 58% and 37% usually quoted for heads-up push-or-fold at 10bb. The test itself now runs 500 iterations of tabular CFR and 30 million of the solver, about two minutes.
