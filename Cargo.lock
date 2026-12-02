@@ -676,6 +676,7 @@ dependencies = [
  "rand_chacha",
  "rayon",
  "thiserror",
+ "zstd",
 ]
 
 [[package]]

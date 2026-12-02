@@ -3,13 +3,21 @@
 //! It prints the config, the bucket files and the game's size, refuses a game whose memory
 //! estimate is over the limit, then runs the iterations, printing a row every `--report-every`
 //! iterations, and ends with the time, the speed and the peak memory.
+//!
+//! It writes a checkpoint to `--checkpoint-dir` every `--checkpoint-minutes`, every
+//! `--checkpoint-every` iterations if given, and at the end, keeping the last two
+//! (`pk_preflop::checkpoint`). `--resume` loads the newest whole one and runs on to
+//! `--iterations` in all. A folder that already holds checkpoints is not written to without
+//! `--resume`, so that one run's checkpoints are never mixed with another's.
 
-use std::time::Instant;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
 use clap::Args as ClapArgs;
 use pk_game::Street;
 use pk_postflop::peak_resident_bytes;
+use pk_preflop::checkpoint;
 use pk_preflop::{BucketFiles, CardAbstraction, Game, HandCategories, SolveParams, Solver};
 
 use crate::format::{bytes, duration, field, thousands, threads};
@@ -58,6 +66,43 @@ pub struct Args {
     /// Refuse a game whose memory estimate is over this many gigabytes (10^9 bytes)
     #[arg(long, value_name = "GB", default_value = "10", value_parser = parse_gigabytes)]
     pub max_memory: u64,
+
+    /// The folder of the solve's checkpoints, made if missing [default: runs/preflop-<config>]
+    #[arg(long, value_name = "FOLDER", help_heading = "Checkpoints")]
+    pub checkpoint_dir: Option<PathBuf>,
+
+    /// Write a checkpoint every this many minutes, and at the end
+    #[arg(
+        long,
+        value_name = "MINUTES",
+        default_value = "20",
+        value_parser = parse_minutes,
+        help_heading = "Checkpoints"
+    )]
+    pub checkpoint_minutes: f64,
+
+    /// Also write a checkpoint every this many iterations
+    #[arg(long, value_name = "N", value_parser = parse_count, help_heading = "Checkpoints")]
+    pub checkpoint_every: Option<u64>,
+
+    /// Resume from the newest whole checkpoint in the folder; --iterations is then the total
+    #[arg(long, help_heading = "Checkpoints")]
+    pub resume: bool,
+
+    /// Write no checkpoint
+    #[arg(
+        long,
+        conflicts_with_all = ["checkpoint_dir", "checkpoint_every", "resume"],
+        help_heading = "Checkpoints"
+    )]
+    pub no_checkpoints: bool,
+}
+
+fn parse_minutes(text: &str) -> Result<f64, String> {
+    match text.trim().parse::<f64>() {
+        Ok(minutes) if minutes.is_finite() && minutes > 0.0 => Ok(minutes),
+        _ => Err("give a number of minutes, more than 0, such as 20 or 0.5".to_string()),
+    }
 }
 
 /// A whole number of at least 1, with commas or underscores allowed: `10,000,000`.
@@ -131,38 +176,127 @@ pub fn run(args: &Args) -> Result<()> {
         ),
     );
     let mut solver = Solver::new(&game, abstraction.as_ref(), params)?;
-    field(
-        "Solve",
-        format!(
-            "{} iterations on {}, seed {}; epochs of {} iterations, the first {} discounted; \
-             the strategy pass every {}",
-            thousands(args.iterations),
-            threads(threads_used),
-            params.seed,
-            thousands(params.discount_every),
-            params.discount_epochs,
-            match params.strategy_interval {
-                1 => "iteration".to_string(),
-                n => format!("{} iterations", thousands(n)),
+    let dir = (!args.no_checkpoints).then(|| {
+        args.checkpoint_dir.clone().unwrap_or_else(|| {
+            PathBuf::from("runs").join(format!("preflop-{}", config.name.to_ascii_lowercase()))
+        })
+    });
+    let mut before = Duration::ZERO;
+    if let Some(dir) = &dir {
+        if args.resume {
+            let Some(resumed) = checkpoint::resume(&mut solver, dir)? else {
+                bail!(
+                    "there is no checkpoint in {} to resume; run without --resume to start a solve",
+                    dir.display()
+                );
+            };
+            for (path, reason) in &resumed.skipped {
+                field("Skipped", format!("{}: {reason}", path.display()));
             }
-        ),
+            field(
+                "Resumed",
+                format!(
+                    "from {} at {} iterations, after {}",
+                    resumed.path.display(),
+                    thousands(resumed.iterations),
+                    duration(resumed.elapsed)
+                ),
+            );
+            before = resumed.elapsed;
+        } else if let Some((_, newest)) = checkpoint::list(dir)?.first() {
+            bail!(
+                "{} already holds checkpoints, the newest {}; resume that solve with --resume, \
+                 or give another --checkpoint-dir",
+                dir.display(),
+                newest.display()
+            );
+        }
+    }
+    let mut solve = format!(
+        "{} iterations on {}, seed {}; epochs of {} iterations, the first {} discounted; the \
+         strategy pass every {}",
+        thousands(args.iterations),
+        threads(threads_used),
+        params.seed,
+        thousands(params.discount_every),
+        params.discount_epochs,
+        match params.strategy_interval {
+            1 => "iteration".to_string(),
+            n => format!("{} iterations", thousands(n)),
+        }
     );
+    if args.resume {
+        solve = format!("to {solve}");
+    }
+    field("Solve", solve);
+    if let Some(dir) = &dir {
+        let mut when = format!("every {} minutes", args.checkpoint_minutes);
+        if let Some(every) = args.checkpoint_every {
+            when.push_str(&format!(" and every {} iterations", thousands(every)));
+        }
+        field(
+            "Checkpoints",
+            format!(
+                "to {}, {when} and at the end, keeping the last {}",
+                dir.display(),
+                checkpoint::KEEP
+            ),
+        );
+    }
     println!();
     println!(
         "{:>13}  {:>10}  {:>12}",
         "iterations", "elapsed", "per second"
     );
     let start = Instant::now();
-    while solver.iterations() < args.iterations {
-        let block = args.report_every.min(args.iterations - solver.iterations());
-        solver.run(block, threads_used as usize);
-        let elapsed = start.elapsed();
+    let first = solver.iterations();
+    let mut last_checkpoint = Instant::now();
+    let save = |solver: &Solver, dir: &PathBuf| -> Result<()> {
+        let started = Instant::now();
+        let path = checkpoint::save(solver, dir, before + start.elapsed())?;
+        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         println!(
-            "{:>13}  {:>10}  {:>12}",
-            thousands(solver.iterations()),
-            duration(elapsed),
-            thousands((solver.iterations() as f64 / elapsed.as_secs_f64().max(1e-9)) as u64)
+            "{:>13}  checkpoint {}, {}, written in {}",
+            "",
+            path.display(),
+            bytes(size),
+            duration(started.elapsed())
         );
+        Ok(())
+    };
+    while solver.iterations() < args.iterations {
+        let at = solver.iterations();
+        let mut stop = args
+            .iterations
+            .min((at / args.report_every + 1) * args.report_every);
+        if let Some(every) = args.checkpoint_every {
+            stop = stop.min((at / every + 1) * every);
+        }
+        solver.run(stop - at, threads_used as usize);
+        let elapsed = start.elapsed();
+        let done = solver.iterations();
+        if done.is_multiple_of(args.report_every) || done == args.iterations {
+            println!(
+                "{:>13}  {:>10}  {:>12}",
+                thousands(done),
+                duration(before + elapsed),
+                thousands(((done - first) as f64 / elapsed.as_secs_f64().max(1e-9)) as u64)
+            );
+        }
+        let due_by_count = args
+            .checkpoint_every
+            .is_some_and(|every| done.is_multiple_of(every));
+        let due_by_time = last_checkpoint.elapsed().as_secs_f64() >= 60.0 * args.checkpoint_minutes;
+        if let Some(dir) = &dir
+            && done < args.iterations
+            && (due_by_count || due_by_time)
+        {
+            save(&solver, dir)?;
+            last_checkpoint = Instant::now();
+        }
+    }
+    if let Some(dir) = &dir {
+        save(&solver, dir)?;
     }
     let elapsed = start.elapsed();
     println!();
@@ -171,8 +305,10 @@ pub fn run(args: &Args) -> Result<()> {
         format!(
             "{} iterations in {}, {} a second",
             thousands(solver.iterations()),
-            duration(elapsed),
-            thousands((solver.iterations() as f64 / elapsed.as_secs_f64().max(1e-9)) as u64)
+            duration(before + elapsed),
+            thousands(
+                ((solver.iterations() - first) as f64 / elapsed.as_secs_f64().max(1e-9)) as u64
+            )
         ),
     );
     match peak_resident_bytes() {

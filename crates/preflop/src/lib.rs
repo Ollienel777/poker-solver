@@ -3,13 +3,15 @@
 //! Built in milestones M7 and M8. [`game`] is the abstracted game, the preflop tree with a small
 //! postflop tree under each flop, and the layout of its information sets; [`abstraction`] is
 //! what a player knows of its cards after the flop; [`solve`] is the Monte Carlo CFR that
-//! solves it.
+//! solves it; [`checkpoint`] keeps its state in files a killed run resumes from.
 
 pub mod abstraction;
+pub mod checkpoint;
 pub mod game;
 pub mod solve;
 
 pub use abstraction::{AbstractionError, BucketFiles, CardAbstraction, HandCategories};
+pub use checkpoint::{CheckpointError, Resumed};
 pub use game::{
     Decision, Game, GameError, GameMemory, GameSize, MAX_SEATS, NO_STRATEGY, Node, Round, Terminal,
     TerminalKind,

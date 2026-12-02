@@ -1,0 +1,474 @@
+//! Checkpoints: a solve's whole state in a file, written so that a run killed at any moment
+//! resumes from the last one written whole.
+//!
+//! # The file
+//!
+//! A checkpoint is `checkpoint-NNNNNNNNNNNN.pkc` in the checkpoint folder, `N` the iterations
+//! it holds, twelve digits. It is a header of [`HEADER_BYTES`] bytes, all little-endian, then a
+//! body:
+//!
+//! | Bytes | Holds |
+//! | --- | --- |
+//! | 0..8 | the magic `PKPRECKP` |
+//! | 8..12 | the format version, [`FORMAT_VERSION`] |
+//! | 12..16 | zero |
+//! | 16..24 | the config's hash ([`config_hash`]) |
+//! | 24..32 | the game's hash ([`game_hash`]) |
+//! | 32..40 | the card abstraction's fingerprint |
+//! | 40..72 | the solve's parameters: seed, `discount_every`, `discount_epochs`, `strategy_interval` |
+//! | 72..80 | the iterations run |
+//! | 80..88 | the seconds the solve has run, an `f64` |
+//! | 88..96 | the regrets' count |
+//! | 96..104 | the strategy sums' count |
+//! | 104..112 | the body's length, compressed |
+//! | 112..120 | the FNV-1a hash of the body, uncompressed |
+//! | 120..128 | zero |
+//!
+//! The body is one zstd frame, with its checksum, of every regret as an `i32` and then every
+//! strategy sum as an `f64`, in the game's row order. The generator needs no state: an
+//! iteration's draws follow from the seed and its number (DECISIONS P107).
+//!
+//! # Writing
+//!
+//! [`save`] writes the file under a temporary name, `.checkpoint-NNNNNNNNNNNN.pkc.tmp`, syncs it
+//! to disk, and renames it to its name, so that a file with a checkpoint's name is always whole.
+//! Then it removes all but the newest [`KEEP`] checkpoints, and any temporary file left by a run
+//! killed while writing.
+//!
+//! # Resuming
+//!
+//! [`resume`] reads the checkpoints in the folder, newest first, and loads the first that is
+//! whole into the solver. A file that is damaged, whose header or body does not read or hash as
+//! it should, is skipped, and the skip is reported. A whole file of another config, game,
+//! abstraction or set of parameters is refused with an error that names what differs: a
+//! resumed run must be the run that was stopped (DECISIONS P109).
+
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use thiserror::Error;
+
+use pk_game::{ForcedBetKind, GameConfig, StreetSizing};
+
+use crate::abstraction::{FNV_OFFSET, fnv1a};
+use crate::game::{Game, Node, Round, TerminalKind};
+use crate::solve::{SolveParams, Solver};
+
+pub const MAGIC: [u8; 8] = *b"PKPRECKP";
+
+pub const FORMAT_VERSION: u32 = 1;
+
+pub const HEADER_BYTES: usize = 128;
+
+/// The checkpoints kept in a folder.
+pub const KEEP: usize = 2;
+
+/// The zstd level of the body: fast, since a checkpoint is written while the solve waits.
+const LEVEL: i32 = 3;
+
+#[derive(Debug, Error)]
+pub enum CheckpointError {
+    #[error("could not {action} {}: {source}", .path.display())]
+    Io {
+        action: &'static str,
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error(
+        "{} is a checkpoint of another {what}; resume it with the {what} it was written with, \
+         or give another --checkpoint-dir",
+        .path.display()
+    )]
+    Mismatch { path: PathBuf, what: &'static str },
+}
+
+/// What a checkpoint's header holds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Header {
+    pub config: u64,
+    pub game: u64,
+    pub abstraction: u64,
+    pub params: SolveParams,
+    pub iterations: u64,
+    pub seconds: f64,
+    pub regrets: u64,
+    pub strategy: u64,
+    pub body_length: u64,
+    pub body_hash: u64,
+}
+
+impl Header {
+    fn to_bytes(self) -> [u8; HEADER_BYTES] {
+        let mut bytes = [0u8; HEADER_BYTES];
+        bytes[0..8].copy_from_slice(&MAGIC);
+        bytes[8..12].copy_from_slice(&FORMAT_VERSION.to_le_bytes());
+        let words = [
+            self.config,
+            self.game,
+            self.abstraction,
+            self.params.seed,
+            self.params.discount_every,
+            self.params.discount_epochs,
+            self.params.strategy_interval,
+            self.iterations,
+            self.seconds.to_bits(),
+            self.regrets,
+            self.strategy,
+            self.body_length,
+            self.body_hash,
+        ];
+        for (at, word) in (16..).step_by(8).zip(words) {
+            bytes[at..at + 8].copy_from_slice(&word.to_le_bytes());
+        }
+        bytes
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Option<Header> {
+        if bytes.len() < HEADER_BYTES || bytes[0..8] != MAGIC {
+            return None;
+        }
+        if u32::from_le_bytes(bytes[8..12].try_into().ok()?) != FORMAT_VERSION {
+            return None;
+        }
+        let word = |i: usize| u64::from_le_bytes(bytes[16 + 8 * i..24 + 8 * i].try_into().unwrap());
+        Some(Header {
+            config: word(0),
+            game: word(1),
+            abstraction: word(2),
+            params: SolveParams {
+                seed: word(3),
+                discount_every: word(4),
+                discount_epochs: word(5),
+                strategy_interval: word(6),
+            },
+            iterations: word(7),
+            seconds: f64::from_bits(word(8)),
+            regrets: word(9),
+            strategy: word(10),
+            body_length: word(11),
+            body_hash: word(12),
+        })
+    }
+}
+
+/// A hash of everything in a config that the preflop game depends on: the table, the stacks,
+/// the forced bets, the rake and the preflop and abstract sizes. The name, the description and
+/// the exact solver's `[postflop]` are left out.
+pub fn config_hash(config: &GameConfig) -> u64 {
+    let mut hash = FNV_OFFSET;
+    let mut words = |values: &[u64]| {
+        for value in values {
+            hash = fnv1a(hash, &value.to_le_bytes());
+        }
+    };
+    words(&[config.players as u64, u64::from(config.stack)]);
+    for bet in &config.forced_bets {
+        let kind = match bet.kind {
+            ForcedBetKind::Blind => 0,
+            ForcedBetKind::Ante => 1,
+        };
+        words(&[
+            bet.position.name().len() as u64,
+            u64::from(bet.amount),
+            kind,
+        ]);
+        words(&[fnv1a(FNV_OFFSET, bet.position.name().as_bytes())]);
+    }
+    let rake = &config.rake;
+    words(&[
+        rake.percent.to_bits(),
+        u64::from(rake.cap),
+        u64::from(rake.no_flop_no_drop),
+    ]);
+    let preflop = &config.preflop;
+    words(&[
+        preflop.open.to_bits(),
+        preflop.open_sb.to_bits(),
+        preflop.threebet_ip.to_bits(),
+        preflop.threebet_oop.to_bits(),
+        preflop.fourbet.to_bits(),
+        preflop.allin_threshold.to_bits(),
+        preflop.limps as u64,
+        preflop.iso_per_limper.to_bits(),
+        u64::from(preflop.max_raises),
+    ]);
+    let sizing = &config.abstract_postflop;
+    let street = |s: &StreetSizing| -> Vec<u64> {
+        let mut values = vec![s.bets.len() as u64];
+        values.extend(s.bets.iter().map(|b| b.to_bits()));
+        values.push(s.raises.len() as u64);
+        values.extend(s.raises.iter().map(|r| r.to_bits()));
+        values.push(u64::from(s.allin));
+        values
+    };
+    words(&street(&sizing.heads_up().flop));
+    words(&street(&sizing.multiway));
+    words(&[
+        u64::from(sizing.max_raises),
+        sizing.allin_threshold.to_bits(),
+    ]);
+    hash
+}
+
+/// A hash of the game's nodes, children and terminals, with the rows they own.
+pub fn game_hash(game: &Game) -> u64 {
+    let mut hash = FNV_OFFSET;
+    let mut word = |value: u64| hash = fnv1a(hash, &value.to_le_bytes());
+    word(game.nodes().len() as u64);
+    for node in game.nodes() {
+        match node {
+            Node::Decision(d) => {
+                let round = match d.round {
+                    Round::Preflop => 0,
+                    Round::Flop => 1,
+                    Round::Turn => 2,
+                    Round::River => 3,
+                };
+                word(round);
+                word(u64::from(d.actor));
+                word(u64::from(d.actions));
+                word(d.regrets);
+                word(d.strategy);
+                for &child in game.children(d) {
+                    word(u64::from(child));
+                }
+            }
+            Node::Chance { child } => {
+                word(4);
+                word(u64::from(*child));
+            }
+            Node::Terminal { index } => {
+                let terminal = game.terminal(*index);
+                word(5);
+                word(match terminal.kind {
+                    TerminalKind::Fold { winner } => u64::from(winner),
+                    TerminalKind::Showdown => 255,
+                });
+                word(u64::from(terminal.raked));
+                word(u64::from(terminal.in_hand));
+                for &chips in &terminal.put_in {
+                    word(u64::from(chips));
+                }
+            }
+        }
+    }
+    word(
+        game.buckets()
+            .iter()
+            .fold(0, |sum, &b| sum * 65_537 + b as u64),
+    );
+    hash
+}
+
+/// The file name of the checkpoint at `iterations`.
+pub fn file_name(iterations: u64) -> String {
+    format!("checkpoint-{iterations:012}.pkc")
+}
+
+fn io(action: &'static str, path: &Path) -> impl FnOnce(std::io::Error) -> CheckpointError {
+    let path = path.to_path_buf();
+    move |source| CheckpointError::Io {
+        action,
+        path,
+        source,
+    }
+}
+
+/// The body's uncompressed bytes.
+fn body(solver: &Solver) -> Vec<u8> {
+    let regrets = solver.regrets();
+    let strategy = solver.strategy_sums();
+    let mut bytes = Vec::with_capacity(4 * regrets.len() + 8 * strategy.len());
+    for regret in regrets {
+        bytes.extend_from_slice(&regret.to_le_bytes());
+    }
+    for sum in strategy {
+        bytes.extend_from_slice(&sum.to_le_bytes());
+    }
+    bytes
+}
+
+/// Writes the solver's state to a checkpoint in `dir`, made if missing, as the
+/// [module documentation](self#writing) describes; `elapsed` is the time the solve has run in
+/// all. Returns the file's path.
+pub fn save(solver: &Solver, dir: &Path, elapsed: Duration) -> Result<PathBuf, CheckpointError> {
+    fs::create_dir_all(dir).map_err(io("make the folder", dir))?;
+    let raw = body(solver);
+    let mut encoder = zstd::Encoder::new(Vec::new(), LEVEL).map_err(io("compress for", dir))?;
+    encoder
+        .include_checksum(true)
+        .map_err(io("compress for", dir))?;
+    encoder.write_all(&raw).map_err(io("compress for", dir))?;
+    let compressed = encoder.finish().map_err(io("compress for", dir))?;
+    let game = solver.game();
+    let header = Header {
+        config: config_hash(game.config()),
+        game: game_hash(game),
+        abstraction: solver.abstraction().fingerprint(),
+        params: solver.params(),
+        iterations: solver.iterations(),
+        seconds: elapsed.as_secs_f64(),
+        regrets: game.regrets_len(),
+        strategy: game.strategy_len(),
+        body_length: compressed.len() as u64,
+        body_hash: fnv1a(FNV_OFFSET, &raw),
+    };
+    let name = file_name(solver.iterations());
+    let path = dir.join(&name);
+    let temporary = dir.join(format!(".{name}.tmp"));
+    {
+        let mut file = File::create(&temporary).map_err(io("write", &temporary))?;
+        file.write_all(&header.to_bytes())
+            .map_err(io("write", &temporary))?;
+        file.write_all(&compressed)
+            .map_err(io("write", &temporary))?;
+        file.sync_all().map_err(io("sync", &temporary))?;
+    }
+    fs::rename(&temporary, &path).map_err(io("rename", &temporary))?;
+    // On Unix a rename is only durable once the folder is synced; Windows cannot open a folder
+    // as a file, and its rename is written through.
+    #[cfg(unix)]
+    {
+        if let Ok(folder) = File::open(dir) {
+            let _ = folder.sync_all();
+        }
+    }
+    let checkpoints = list(dir)?;
+    for (_, old) in checkpoints.iter().skip(KEEP) {
+        fs::remove_file(old).map_err(io("remove", old))?;
+    }
+    for entry in fs::read_dir(dir).map_err(io("read", dir))? {
+        let entry = entry.map_err(io("read", dir))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with(".checkpoint-")
+            && name.ends_with(".pkc.tmp")
+            && entry.path() != temporary
+        {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    Ok(path)
+}
+
+/// The checkpoints in `dir` by their names, newest first, with the iterations each name gives.
+pub fn list(dir: &Path) -> Result<Vec<(u64, PathBuf)>, CheckpointError> {
+    if !dir.exists() {
+        return Ok(Vec::new());
+    }
+    let mut found = Vec::new();
+    for entry in fs::read_dir(dir).map_err(io("read", dir))? {
+        let entry = entry.map_err(io("read", dir))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(digits) = name
+            .strip_prefix("checkpoint-")
+            .and_then(|rest| rest.strip_suffix(".pkc"))
+        else {
+            continue;
+        };
+        if let Ok(iterations) = digits.parse::<u64>() {
+            found.push((iterations, entry.path()));
+        }
+    }
+    found.sort_by_key(|&(iterations, _)| std::cmp::Reverse(iterations));
+    Ok(found)
+}
+
+/// A checkpoint that was loaded, and the newer ones skipped as damaged.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Resumed {
+    pub path: PathBuf,
+    pub iterations: u64,
+    /// The time the solve had run when the checkpoint was written.
+    pub elapsed: Duration,
+    /// Each newer checkpoint skipped, with why.
+    pub skipped: Vec<(PathBuf, String)>,
+}
+
+/// Why a checkpoint file is damaged, or `Ok` with its header and body.
+fn read(path: &Path) -> Result<Result<(Header, Vec<u8>), String>, CheckpointError> {
+    let mut file = File::open(path).map_err(io("open", path))?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).map_err(io("read", path))?;
+    let Some(header) = Header::from_bytes(&bytes) else {
+        return Ok(Err("its header is not a checkpoint's".to_string()));
+    };
+    let compressed = &bytes[HEADER_BYTES..];
+    if compressed.len() as u64 != header.body_length {
+        return Ok(Err(format!(
+            "it is cut short: {} bytes of body where its header says {}",
+            compressed.len(),
+            header.body_length
+        )));
+    }
+    let raw = match zstd::decode_all(compressed) {
+        Ok(raw) => raw,
+        Err(error) => return Ok(Err(format!("its body does not decompress: {error}"))),
+    };
+    let expected = 4 * header.regrets + 8 * header.strategy;
+    if raw.len() as u64 != expected || fnv1a(FNV_OFFSET, &raw) != header.body_hash {
+        return Ok(Err("its body does not match its hash".to_string()));
+    }
+    Ok(Ok((header, raw)))
+}
+
+/// Loads the newest whole checkpoint in `dir` into `solver`, as the
+/// [module documentation](self#resuming) describes. `None` if the folder holds none.
+pub fn resume(solver: &mut Solver, dir: &Path) -> Result<Option<Resumed>, CheckpointError> {
+    let game = solver.game();
+    let expected = (
+        config_hash(game.config()),
+        game_hash(game),
+        solver.abstraction().fingerprint(),
+        solver.params(),
+    );
+    let mut skipped = Vec::new();
+    for (_, path) in list(dir)? {
+        let (header, raw) = match read(&path)? {
+            Ok(read) => read,
+            Err(reason) => {
+                skipped.push((path, reason));
+                continue;
+            }
+        };
+        let what = if header.config != expected.0 {
+            Some("config")
+        } else if header.game != expected.1 {
+            Some("game")
+        } else if header.abstraction != expected.2 {
+            Some("card abstraction")
+        } else if header.params != expected.3 {
+            Some("set of solve parameters (seed, epochs or strategy interval)")
+        } else {
+            None
+        };
+        if let Some(what) = what {
+            return Err(CheckpointError::Mismatch { path, what });
+        }
+        let (regret_bytes, strategy_bytes) = raw.split_at(4 * header.regrets as usize);
+        let regrets: Vec<i32> = regret_bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&b| i32::from_le_bytes(b))
+            .collect();
+        let strategy: Vec<f64> = strategy_bytes
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|&b| f64::from_le_bytes(b))
+            .collect();
+        solver.restore(header.iterations, &regrets, &strategy);
+        return Ok(Some(Resumed {
+            path,
+            iterations: header.iterations,
+            elapsed: Duration::from_secs_f64(header.seconds.max(0.0)),
+            skipped,
+        }));
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+mod tests;

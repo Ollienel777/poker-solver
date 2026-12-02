@@ -12,6 +12,7 @@ pk-core = { path = "../core" }
 pk-game = { path = "../game" }
 rand_chacha.workspace = true
 thiserror.workspace = true
+zstd.workspace = true
 
 [dev-dependencies]
 rayon.workspace = true

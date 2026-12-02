@@ -448,10 +448,13 @@ At an 8-handed table many preflop lines reach 3- or 4-way flops, and the 4bb of 
 
 ### Checkpoints
 
-- **Timing and safety.** Written every 15 to 30 minutes (configurable). Each write is atomic: write a temporary file, fsync, rename. The last two are kept.
-- **Header.** Magic, format version, hashes of the config, tree and abstraction, iteration count, RNG state and elapsed time. Resume refuses a checkpoint whose hashes do not match.
-- **Test.** A deterministic single-thread run of 2N iterations must equal N iterations, a kill, a resume and N more, bit for bit.
-- **On AWS.** Checkpoints sync to S3, so a spot interruption loses at most one interval.
+`pk_preflop::checkpoint` (DECISIONS P109).
+
+- **Timing and safety.** `solve-preflop` writes one every `--checkpoint-minutes`, 20 by default, every `--checkpoint-every` iterations if given, and at the end. Each write is atomic: a temporary file, synced, then renamed to `checkpoint-NNNNNNNNNNNN.pkc`, named by its iterations. The last two are kept, and a temporary file left by a kill is removed at the next write.
+- **Contents.** A 128-byte header: magic, format version, hashes of the config (the fields the preflop game depends on) and of the game's nodes, the card abstraction's fingerprint, the solve's parameters, the iteration count, the seconds run, and the body's length and hash. Then the regrets and strategy sums as one zstd frame. There is no generator state: iteration `t`'s draws follow from the seed and `t` (P107).
+- **Resuming.** `--resume` loads the newest file that is whole, reporting any newer one it skips as damaged, and refuses a file of another config, game, abstraction or set of parameters, naming which. Without `--resume`, a folder that already holds checkpoints is refused, so two runs never mix.
+- **Tests.** On one thread, 2N iterations straight equal N iterations, a checkpoint, a new solver, a resume and N more, bit for bit. In the slow suite the `solver` binary on 8 threads is killed with no warning after a checkpoint, resumed, and its strategy compared with an unbroken run's.
+- **On AWS.** Checkpoints sync to S3, so a spot interruption loses at most one interval (M8).
 
 ### Output
 
@@ -471,7 +474,7 @@ The binary is `solver`.
 | `serve FOLDER [--port 8080] [--max-memory 10] [--ranges reference/ranges] [--trees configs/trees]`: the viewer's page and its JSON, from a folder of solution files, and solves started from the page into it, on 127.0.0.1 only | M5b (DECISIONS D24, D25) |
 | `build-buckets --street flop\|turn\|river [--buckets 200] [--bins 50] [--iterations 100] [--seed 1] [--out buckets] [--threads N] [--force]` | M6 |
 | `estimate-preflop --config a [--buckets buckets] [--max-memory 10]`: the abstracted game's size and the memory a preflop solve would need, counted without building it | M7 |
-| `solve-preflop --config a [--buckets buckets \| --categories] [--iterations N] [--threads N] [--seed N] [--discount-every N] [--discount-epochs N] [--strategy-interval N] [--report-every N] [--max-memory 10]` | M7 |
+| `solve-preflop --config a [--buckets buckets \| --categories] [--iterations N] [--threads N] [--seed N] [--discount-every N] [--discount-epochs N] [--strategy-interval N] [--report-every N] [--max-memory 10] [--checkpoint-dir runs/preflop-a] [--checkpoint-minutes 20] [--checkpoint-every N] [--resume \| --no-checkpoints]` | M7 |
 | `inspect-preflop --config a --node "UTG r BTN c"` | M7 |
 | `export-ranges --config a --formation BTN_vs_BB_SRP \| --all` | M8 |
 

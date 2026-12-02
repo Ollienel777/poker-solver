@@ -101,6 +101,7 @@ fn solve_preflop_runs_the_heads_up_game_on_hand_categories() {
         "1",
         "--discount-every",
         "5000",
+        "--no-checkpoints",
     ])
     .succeeded();
     assert!(
@@ -123,4 +124,138 @@ fn solve_preflop_without_bucket_files_says_how_to_build_them() {
         message.contains("build it with `solver build-buckets --street flop --out"),
         "{message}"
     );
+}
+
+/// The iterations of the newest checkpoint in `dir`, or 0.
+fn newest_checkpoint(dir: &std::path::Path) -> u64 {
+    pk_preflop::checkpoint::list(dir)
+        .unwrap()
+        .first()
+        .map_or(0, |(iterations, _)| *iterations)
+}
+
+/// The average strategy at the heads-up root of the solve whose newest checkpoint is in `dir`,
+/// or of `solver` itself, weighted by combos: the L1 distance between two such tables.
+fn root_distance(a: &pk_preflop::Solver, b: &pk_preflop::Solver) -> f64 {
+    use pk_core::{HandClass, NUM_CLASSES};
+    let pk_preflop::Node::Decision(root) = a.game().node(pk_preflop::Game::ROOT) else {
+        panic!("the root is a decision");
+    };
+    let k = root.actions as usize;
+    let (mut x, mut y) = (vec![0.0; k], vec![0.0; k]);
+    let mut distance = 0.0;
+    for class in 0..NUM_CLASSES {
+        a.average_strategy(&root, class, &mut x);
+        b.average_strategy(&root, class, &mut y);
+        let combos = HandClass::from_index(class).num_combos() as f64;
+        distance += combos * x.iter().zip(&y).map(|(p, q)| (p - q).abs()).sum::<f64>();
+    }
+    distance / 1326.0
+}
+
+#[test]
+#[ignore = "slow"]
+fn a_multithreaded_solve_killed_without_warning_resumes_from_its_last_checkpoint() {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let dir = scratch("killed");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_solver"))
+        .args([
+            "solve-preflop",
+            "--config",
+            "hu",
+            "--categories",
+            "--iterations",
+            "200000000",
+            "--threads",
+            "8",
+            "--checkpoint-every",
+            "2000000",
+            "--checkpoint-dir",
+            arg(&dir),
+        ])
+        .current_dir(common::root())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    // Kill it with no warning once a checkpoint at 6 million or more is written: on Windows
+    // TerminateProcess, on Unix SIGKILL. It may be writing the next one at that moment.
+    let deadline = Instant::now() + Duration::from_secs(600);
+    while newest_checkpoint(&dir) < 6_000_000 {
+        assert!(
+            Instant::now() < deadline,
+            "no checkpoint within ten minutes"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let killed = newest_checkpoint(&dir);
+    println!("killed after the checkpoint at {killed} iterations");
+
+    let total = killed + 4_000_000;
+    let run = solver(&[
+        "solve-preflop",
+        "--config",
+        "hu",
+        "--categories",
+        "--iterations",
+        &total.to_string(),
+        "--threads",
+        "8",
+        "--checkpoint-dir",
+        arg(&dir),
+        "--resume",
+    ])
+    .succeeded();
+    assert!(
+        value(&run, "Resumed").contains(&format!(" at {} iterations", thousands(killed))),
+        "{}",
+        value(&run, "Resumed")
+    );
+    assert!(value(&run, "Done").starts_with(&format!("{} iterations in ", thousands(total))));
+    assert_eq!(newest_checkpoint(&dir), total);
+
+    // The resumed solve's average strategy is the solve's: next to an unbroken run of as many
+    // iterations on as many threads, it is no further than two unbroken runs are from each
+    // other, which threads make unequal. At 10 million iterations on hand categories the root
+    // is far from settled, about 0.3 to 0.4 apart in combo-weighted L1 from run to run.
+    let config = pk_game::GameConfig::load(common::root().join("configs/hu.toml")).unwrap();
+    let game =
+        pk_preflop::Game::new(&config, [9, 9, 9], pk_preflop::Game::DEFAULT_MAX_MEMORY).unwrap();
+    let params = pk_preflop::SolveParams::default();
+    let abstraction = pk_preflop::HandCategories;
+    let mut resumed = pk_preflop::Solver::new(&game, &abstraction, params).unwrap();
+    pk_preflop::checkpoint::resume(&mut resumed, &dir)
+        .unwrap()
+        .unwrap();
+    assert_eq!(resumed.iterations(), total);
+    let mut unbroken = pk_preflop::Solver::new(&game, &abstraction, params).unwrap();
+    unbroken.run(total, 8);
+    let mut again = pk_preflop::Solver::new(&game, &abstraction, params).unwrap();
+    again.run(total, 8);
+    let killed_distance = root_distance(&resumed, &unbroken);
+    let thread_distance = root_distance(&again, &unbroken);
+    println!(
+        "the root's average strategy: {killed_distance:.4} from an unbroken run's, which is \
+         {thread_distance:.4} from another's"
+    );
+    assert!(
+        killed_distance < 2.0 * thread_distance + 0.01,
+        "{killed_distance} against {thread_distance}"
+    );
+}
+
+fn thousands(count: u64) -> String {
+    let digits = count.to_string();
+    let mut text = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
 }
