@@ -153,7 +153,7 @@ Settle the first three before writing GameConfig, since they shape the preflop t
 - [x] Straddle details: 2bb from UTG only, or also button straddles? **UTG only.**
 - [x] Rake structure to model (percent, cap, no flop no drop), or rake-free? **5%, capped at 3 times the largest blind, no flop no drop.**
 - [x] Rust or C++? The brief assumes Rust. **Rust.**
-- [ ] Are limps allowed in the preflop tree? They matter more in straddle and ante games but enlarge the tree.
+- [x] Are limps allowed in the preflop tree? They matter more in straddle and ante games but enlarge the tree. **Only the blinds complete: a player who posted a blind smaller than the largest may call it before anyone raises (the SB, the BB facing a straddle, and the button heads-up). Open limps from other seats are not modelled (DECISIONS D26).**
 - [ ] Local machine specs (cores, RAM), which set how far milestones 3 to 7 can go before AWS is needed.
 - [x] Output format wanted for studying: terminal grids, JSON, or a simple local HTML viewer later? **A local browser viewer, as its own milestone after milestone 5, and possibly hosted later. The terminal keeps a small `inspect`, and the JSON export is the solution dump.**
 
