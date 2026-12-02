@@ -1,0 +1,43 @@
+name = "HU"
+description = "100bb heads-up, no straddle, no ante, no rake: the M7 gate's game"
+players = 2
+stack_bb = 100.0
+
+# Heads-up, the button posts the small blind.
+[[forced_bets]]
+position = "BTN"
+amount_bb = 0.5
+kind = "blind"
+
+[[forced_bets]]
+position = "BB"
+amount_bb = 1.0
+kind = "blind"
+
+[rake]                  # none, to match a chip-EV chart (#64)
+percent = 0.0
+cap_bb = 0.0
+no_flop_no_drop = true
+
+[preflop]
+open = 2.5              # x the effective blind; the button opens with this, since no seat is the SB
+open_sb = 3.0
+threebet_ip = 3.0       # x the raise faced
+threebet_oop = 4.0
+fourbet = 2.3
+allin_threshold = 0.40  # a raise that would commit more than 40% of the live stack goes all-in
+limps = "blinds"        # the button may complete (DECISIONS D26)
+iso_per_limper = 1.0    # the BB raises a limp to 3.5bb
+max_raises = 4
+
+[postflop]              # the exact postflop solver
+flop = { bets = [0.33, 0.75], raises = [3.0], allin = false }
+turn = { bets = [0.33, 0.75], raises = [3.0], allin = false }
+river = { bets = [0.33, 0.75], raises = [3.0], allin = true }
+max_raises = 3          # raises per street after the opening bet, all-in raises included
+allin_threshold = 0.67  # a bet or raise that would commit more than 67% of the stack goes all-in
+
+[abstract_postflop]     # the small tree inside the preflop solve
+bets = [0.75]
+raises = [3.0]
+allin = true

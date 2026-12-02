@@ -100,10 +100,26 @@ pub struct PreflopSizing {
     pub threebet_oop: f64,
     /// The 4-bet, as a multiple of the 3-bet faced.
     pub fourbet: f64,
-    /// All-in is offered once a raise would commit more than this fraction of the stack.
+    /// A raise that would commit more than this fraction of the live stack becomes all-in.
     pub allin_threshold: f64,
-    pub limps: bool,
+    /// Who may call the effective blind before anyone raises.
+    pub limps: Limps,
+    /// A raise over limpers goes to `open` plus this many effective blinds per limper.
+    pub iso_per_limper: f64,
+    /// The most raises before the flop, the open included. After that many, a player facing a
+    /// raise may only fold or call.
     pub max_raises: u32,
+}
+
+/// Who may call the effective blind before anyone raises (DECISIONS D26).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Limps {
+    /// Nobody: facing only the blinds, a player folds or raises, and the closer checks or raises.
+    None,
+    /// A player who posted a live blind smaller than the effective blind may call it, which is
+    /// completing. Every other player folds or raises.
+    Blinds,
 }
 
 /// Bet and raise sizes for one street. [`crate::tree`] states exactly how they become actions.
@@ -430,6 +446,14 @@ impl GameConfig {
             let reason = format!("is {threshold}; it must be more than 0 and at most 1");
             return Err(invalid("preflop.allin_threshold", reason));
         }
+        let iso = preflop.iso_per_limper;
+        if !(iso.is_finite() && (0.0..=MAX_RAISE_MULTIPLE).contains(&iso)) {
+            let reason = format!(
+                "is {iso}; it is the effective blinds a raise adds per limper, from 0 to \
+                 {MAX_RAISE_MULTIPLE}"
+            );
+            return Err(invalid("preflop.iso_per_limper", reason));
+        }
         if preflop.max_raises == 0 {
             return Err(invalid("preflop.max_raises", "is 0; it must be at least 1"));
         }
@@ -500,12 +524,52 @@ mod tests {
             assert_eq!(config.rake.cap, cap_bb * CHIPS_PER_BB);
             assert!(config.rake.no_flop_no_drop);
             assert_eq!(config.preflop.open, 2.5);
+            assert_eq!(config.preflop.limps, Limps::Blinds);
+            assert_eq!(config.preflop.iso_per_limper, 1.0);
             assert_eq!(config.postflop.river.bets, [0.33, 0.75]);
             assert!(config.postflop.river.allin && !config.postflop.flop.allin);
             assert_eq!(config.postflop.max_raises, 3);
             assert_eq!(config.postflop.allin_threshold, 0.67);
             assert_eq!(config.abstract_postflop.bets, [0.75]);
         }
+    }
+
+    #[test]
+    fn the_heads_up_config_loads() {
+        let config = load("hu");
+        assert_eq!(config.name, "HU");
+        assert_eq!(config.players, 2);
+        assert_eq!(config.stack, 100 * CHIPS_PER_BB);
+        // The button posts the small blind.
+        assert_eq!(config.blind(Position::Btn), 50);
+        assert_eq!(config.blind(Position::Bb), 100);
+        assert_eq!(config.rake.percent, 0.0);
+        assert_eq!(config.preflop.limps, Limps::Blinds);
+    }
+
+    #[test]
+    fn limps_and_the_raise_over_them_are_checked() {
+        let none = CONFIG_C.replacen("limps = \"blinds\"", "limps = \"none\"", 1);
+        assert_eq!(
+            GameConfig::from_toml(&none).unwrap().preflop.limps,
+            Limps::None
+        );
+        // Open limps from any seat are not modelled (DECISIONS D26), nor is the old flag.
+        for limps in ["limps = \"any\"", "limps = false"] {
+            let text = CONFIG_C.replacen("limps = \"blinds\"", limps, 1);
+            assert!(
+                matches!(GameConfig::from_toml(&text), Err(ConfigError::Toml(_))),
+                "{limps}"
+            );
+        }
+        for iso in ["-1.0", "21.0", "nan"] {
+            assert_eq!(
+                rejected_field("iso_per_limper = 1.0", &format!("iso_per_limper = {iso}")),
+                "preflop.iso_per_limper"
+            );
+        }
+        let zero = CONFIG_C.replacen("iso_per_limper = 1.0", "iso_per_limper = 0.0", 1);
+        assert!(GameConfig::from_toml(&zero).is_ok());
     }
 
     #[test]

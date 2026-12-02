@@ -111,8 +111,9 @@ open_sb = 3.0
 threebet_ip = 3.0       # × the raise faced
 threebet_oop = 4.0
 fourbet = 2.3
-allin_threshold = 0.40  # offer all-in once a raise would commit > 40% of stack
-limps = false
+allin_threshold = 0.40  # a raise that would commit > 40% of the live stack goes all-in
+limps = "blinds"        # only the blinds may complete (DECISIONS D26)
+iso_per_limper = 1.0    # a raise over limpers adds 1 effective blind per limper
 max_raises = 4
 
 [postflop]               # exact postflop solver
@@ -161,7 +162,13 @@ Button (Mississippi) straddles are not modelled (DECISIONS D15). They can't be d
   - `Terminal { street, outcome: Fold { winner } | Showdown, contributions }`
 
   Contributions are the chips each player put in during the tree, and the pot is the root pot plus both. The tree does not depend on the cards. A chance node has one child, the betting that follows whatever card falls, and the solver keeps per-card data itself.
-- **Two builders.** The heads-up postflop builder (`pk_game::tree`, M3) takes the root street, the pot, the effective stack and a `PostflopSizing`. That is `[postflop]`, or `[abstract_postflop]` repeated on every street. The N-player preflop builder (M7) reads `[preflop]`. Both use the rules in `pk_game::rules`, which never assume two players: whole-chip rounding, the minimum raise, the all-in conversions, the raise cap and duplicate removal.
+- **Two builders.** The heads-up postflop builder (`pk_game::tree`, M3) takes the root street, the pot, the effective stack and a `PostflopSizing`. That is `[postflop]`, or `[abstract_postflop]` repeated on every street. The N-player preflop builder (`pk_game::preflop`, M7) takes a config and reads its forced bets and `[preflop]`. Both use the rules in `pk_game::rules`, which never assume two players: whole-chip rounding, the minimum raise, the all-in conversions, the raise cap and duplicate removal.
+- **Preflop rules.** The `pk_game::preflop` module documentation states them precisely (DECISIONS D26, P97). In short:
+  - Players act in the order the forced bets give. Facing only the blinds, a player folds or raises, except that a player who posted a blind smaller than the effective blind may complete. A player with nothing to call checks or raises.
+  - A node has at most one raise, sized by how many came before it. The open goes to `open` × the effective blind (`open_sb` from the SB), or over limpers to `open` + `iso_per_limper` per limper. The 3-bet goes to `threebet_ip` or `threebet_oop` × the raise faced, by whether the 3-bettor acts after the opener once the flop is dealt, and every later raise to `fourbet` ×.
+  - A raise that would commit more than `allin_threshold` of the live stack becomes all-in, as postflop. After `max_raises` raises, the open the first, only fold and call remain.
+  - Each line ends with a fold, with an all-in that runs the board out, or at the flop with the players still in and what each put in.
+  - A node is named by its line, `BTN r2.5, SB f, BB c`, as a range file writes it; folds may be left out when finding one (P98).
 - **Postflop rules.** The `pk_game::tree` module documentation states them precisely. In short:
   - OOP acts first on every street.
   - With no bet to face, a player checks, or bets `f` × the pot for each entry of the street's `bets`, at least 1bb.
@@ -173,7 +180,7 @@ Button (Mississippi) straddles are not modelled (DECISIONS D15). They can't be d
   - A call or a check behind ends the street. On the river that is a showdown. Earlier, it leads to a chance node and the next street. Players who are all-in before the river pass through the remaining chance nodes to a showdown, with no decisions.
 - **Tokens.** Each action prints its path token: `x`, `c`, `f`, `b33` (from the size 0.33), `r3` (from the size 3) or `a`. A size lifted by the minimum bet or raise keeps its token. `PostflopTree::find` takes a path of tokens, such as `x b50`, to its node, and an error names the token that did not match and lists the actions available there. A path stops at a chance node of the betting tree. The postflop game's public tree, which has a node for every card, reads card tokens as well, as in `x b50 c 7s x` ([the game](#the-game)).
 - **Size limit.** The builder refuses a tree of more than `max_nodes` nodes, one million by default (about 100 MB), instead of allocating without bound. Trees with many sizes over three streets grow fast.
-- **Node counts.** Every tree reports node counts per street: player nodes, actions, chance nodes, folds and showdowns. A chance node counts on the street it deals. The memory estimators start from these counts.
+- **Node counts.** Every tree reports node counts per street: player nodes, actions, chance nodes, folds and showdowns. A chance node counts on the street it deals. The memory estimators start from these counts. The preflop tree reports its player nodes, actions, folds and all-ins, and its flops by how many players see them; at 8 players they run to about a million decisions ([BENCHMARKS.md](BENCHMARKS.md#the-preflop-tree-59)), so its limit is ten million nodes.
 
 ## cfr
 

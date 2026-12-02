@@ -729,3 +729,23 @@ On the same run's files, every hand of each board read with its bucket and its e
 
 The sets share a bucket or adjacent ones on the flop and the turn. On the river, where a bucket is a band of equity, they rise with their rank and the nuts are in the top bucket. Each bucket that holds a nut flush draw holds no other hand of its board without a flush draw, so the draws sit apart from the made hands of the same mean equity, whose histograms are of another shape. The draws split by what else they hold: on the flop the overcards and gutshot of AsTs to AsQs, on the turn their kickers and the straight cards among their outs. The test asserts each of these: sets within one bucket of each other on the flop and the turn, the river's order and its nuts, and no hand without a flush draw in a draw's bucket.
 
+
+## The preflop tree (#59)
+
+`PreflopTree::build` on each config, under `[profile.test]` (optimized) on one thread, from the node counts test in `pk_game::preflop` and a timing probe removed after. A flop is a line that ends with two or more players to see the flop with chips behind; an all-in is one that runs the board out with no more betting.
+
+```bash
+cargo test -p pk-game --lib preflop::tests::node_counts_for_every_config
+```
+
+| Config | Decisions | Actions | Folds | All-ins | Flops: 2 players | 3 | 4 | 5 | 6 | 7 | 8 | Flops in all | Build |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| HU | 10 | 27 | 9 | 2 | 7 | | | | | | | 7 | 1 ms |
+| A | 1,292,776 | 2,685,093 | 99,549 | 525,009 | 180,648 | 257,931 | 202,385 | 95,155 | 27,019 | 4,320 | 302 | 767,760 | 0.86 s |
+| B | 1,292,776 | 2,685,093 | 99,549 | 0 | 325,683 | 443,240 | 330,400 | 147,350 | 39,676 | 6,020 | 400 | 1,292,769 | 0.77 s |
+| C | 571,659 | 1,180,742 | 37,433 | 534,227 | 6,676 | 11,327 | 10,713 | 6,126 | 2,128 | 418 | 36 | 37,424 | 0.34 s |
+| D | 1,292,864 | 2,685,309 | 99,590 | 721,220 | 130,141 | 189,951 | 152,675 | 73,630 | 21,462 | 3,524 | 253 | 571,636 | 0.81 s |
+
+The 8-handed trees are large because every player facing a raise may cold-call, so a line can collect callers in any combination before the next raise reopens the action. Most of their lines that see a flop are 3-way or bigger: 587,112 of A's 767,760. The abstracted game hangs a postflop tree under every flop (#60), so these counts, not the preflop tree itself, set the 8-handed memory; M8 measures it ([#58](https://github.com/Ollienel777/poker-solver/issues/58), DECISIONS D27).
+
+Config B has no all-in. At 200bb the 40% threshold is 80bb: the open is 2.5bb, the 3-bet 10bb out of position, the 4-bet 23bb and the 5-bet 2.3 × 23 = 52.9bb, and after the 5-bet the cap of four raises leaves fold or call (DECISIONS P97). In D the straddle doubles every size, so its 5-bet passes the threshold and goes all-in. Config C sees far fewer flops than A for the same reason: with a 2bb straddle and 4bb of antes, its 4-bets and 5-bets reach 40% of a 99.5bb stack and end as all-ins.
