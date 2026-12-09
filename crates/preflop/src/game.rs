@@ -35,8 +35,9 @@
 //! less its stack, antes and blinds included. Over all seats the payoffs sum to minus the rake.
 //!
 //! - The rake on a pot of `pot` chips is `min(cap, percent / 100 × pot)`, in `f64`, as the
-//!   postflop solver takes it, and only when the flop was dealt (no flop no drop). A showdown
-//!   after an all-in before the flop is raked, since the board is dealt.
+//!   postflop solver takes it. With `no_flop_no_drop`, as every config sets it, a hand that
+//!   ends with a fold before the flop pays none; without it, it is raked like any other. A
+//!   showdown after an all-in before the flop is raked either way, since the board is dealt.
 //! - At a fold, the player still in takes the pot. The part of its bet that nobody called comes
 //!   back to it and is not raked.
 //! - At a showdown, the players still in show their best five of seven cards, and the best
@@ -150,7 +151,8 @@ pub enum TerminalKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Terminal {
     pub kind: TerminalKind,
-    /// Whether the flop was dealt, so that the pot is raked.
+    /// Whether the pot is raked: always once the flop is dealt, and before it only without no
+    /// flop no drop.
     pub raked: bool,
     /// Bit `s` is set for each seat `s` still in.
     pub in_hand: u16,
@@ -646,7 +648,7 @@ impl Builder<'_> {
                 match end {
                     PreflopEnd::Fold { winner } => Ok(self.terminal(Terminal {
                         kind: TerminalKind::Fold { winner: *winner },
-                        raked: false,
+                        raked: !self.config.rake.no_flop_no_drop,
                         in_hand: *in_hand,
                         put_in: chips,
                     })),

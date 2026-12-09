@@ -302,3 +302,24 @@ fn the_8_handed_games_are_counted_without_being_built() {
     let error = Game::new(&load("c"), [200, 200, 200], Game::DEFAULT_MAX_MEMORY).unwrap_err();
     assert!(matches!(error, GameError::TooLarge { .. }), "{error}");
 }
+
+#[test]
+fn without_no_flop_no_drop_a_fold_before_the_flop_is_raked() {
+    let mut config = load("hu");
+    config.rake.percent = 5.0;
+    config.rake.cap = 600;
+    let ranks = vec![evaluate(cards("2c3d4h6s8c")); 2];
+    for (no_flop_no_drop, big_blind) in [(true, 50.0), (false, 45.0)] {
+        config.rake.no_flop_no_drop = no_flop_no_drop;
+        let game = Game::new(&config, [1, 1, 1], Game::DEFAULT_MAX_MEMORY).unwrap();
+        // The button folds its 0.5bb: the big blind wins it, and its own 0.5bb nobody called
+        // comes back. Raked, 5% of the 1bb called goes.
+        let Node::Terminal { index } = game.node(at(&game, "BTN f")) else {
+            panic!("a fold ends the hand");
+        };
+        let terminal = game.terminal(index);
+        assert_eq!(terminal.raked, !no_flop_no_drop);
+        assert!((game.payoff(terminal, 0, &ranks) - big_blind).abs() < 1e-9);
+        assert_eq!(game.payoff(terminal, 1, &ranks), -50.0);
+    }
+}
