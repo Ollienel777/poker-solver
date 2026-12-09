@@ -67,6 +67,7 @@
 //! and before [`Solver::run`] returns.
 
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
+use std::time::Instant;
 
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::{Rng, SeedableRng};
@@ -282,7 +283,18 @@ impl<'a> Solver<'a> {
     /// Runs `iterations` more iterations on `threads` threads, applying each epoch's discount
     /// as it ends.
     pub fn run(&mut self, iterations: u64, threads: usize) {
-        let end = self.iterations + iterations;
+        self.run_until(iterations, threads, None);
+    }
+
+    /// Runs `iterations` more iterations on `threads` threads, as [`Solver::run`] does, but
+    /// stops early once `deadline` has passed: no iteration starts after it, and every one that
+    /// started finishes. Returns the iterations run, which [`Solver::iterations`] has counted.
+    ///
+    /// The iterations run are always the next ones in order, so a run stopped by a deadline
+    /// and carried on is the run in one, bit for bit on one thread.
+    pub fn run_until(&mut self, iterations: u64, threads: usize, deadline: Option<Instant>) -> u64 {
+        let start = self.iterations;
+        let end = start + iterations;
         while self.iterations < end {
             let every = self.params.discount_every;
             let epoch = self.iterations / every + 1;
@@ -290,27 +302,41 @@ impl<'a> Solver<'a> {
             if epoch <= self.params.discount_epochs {
                 stop = stop.min(epoch * every);
             }
-            self.run_span(self.iterations + 1, stop, threads.max(1));
-            self.iterations = stop;
-            if stop.is_multiple_of(every) && stop / every <= self.params.discount_epochs {
-                self.discount(epoch_factor(stop / every));
+            let reached = self.run_span(self.iterations + 1, stop, threads.max(1), deadline);
+            self.iterations = reached;
+            if reached.is_multiple_of(every)
+                && reached / every <= self.params.discount_epochs
+                && reached == stop
+            {
+                self.discount(epoch_factor(reached / every));
+            }
+            if reached < stop {
+                break;
             }
         }
+        self.iterations - start
     }
 
-    /// Runs iterations `first..=last`.
-    fn run_span(&self, first: u64, last: u64, threads: usize) {
+    /// Runs iterations `first..=last`, or, once `deadline` has passed, no more; returns the
+    /// last iteration run, `first - 1` if none. The iterations run are `first` up to it.
+    fn run_span(&self, first: u64, last: u64, threads: usize, deadline: Option<Instant>) -> u64 {
+        let past = || deadline.is_some_and(|deadline| Instant::now() >= deadline);
         if threads == 1 {
             for t in first..=last {
+                if past() {
+                    return t - 1;
+                }
                 self.iteration(t);
             }
-            return;
+            return last;
         }
+        // Iterations are claimed in order from the counter, and a claimed one always runs, so
+        // the iterations run are `first` up to the last one claimed.
         let next = AtomicU64::new(first);
         std::thread::scope(|scope| {
             for _ in 0..threads {
                 scope.spawn(|| {
-                    loop {
+                    while !past() {
                         let t = next.fetch_add(1, Ordering::Relaxed);
                         if t > last {
                             break;
@@ -320,6 +346,7 @@ impl<'a> Solver<'a> {
                 });
             }
         });
+        (next.load(Ordering::Relaxed) - 1).min(last)
     }
 
     /// Multiplies every regret and strategy sum by `factor`.

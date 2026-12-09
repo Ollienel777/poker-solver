@@ -4,7 +4,8 @@
 //! estimate is over the limit, then runs the iterations, printing a row every `--report-every`
 //! iterations, and ends with the time, the speed and the peak memory.
 //!
-//! It writes a checkpoint to `--checkpoint-dir` every `--checkpoint-minutes`, every
+//! It writes a checkpoint to `--checkpoint-dir` every `--checkpoint-minutes`, on time however
+//! slow an iteration is, since the solver stops between iterations when one is due; every
 //! `--checkpoint-every` iterations if given, and at the end, keeping the last two
 //! (`pk_preflop::checkpoint`). `--resume` loads the newest whole one and runs on to
 //! `--iterations` in all. A folder that already holds checkpoints is not written to without
@@ -292,7 +293,11 @@ pub fn run(args: &Args) -> Result<()> {
         if let Some(every) = args.checkpoint_every {
             stop = stop.min((at / every + 1) * every);
         }
-        solver.run(stop - at, threads_used as usize);
+        // The solver stops between iterations once the next timed checkpoint is due, so that
+        // checkpoints keep their time however slow an iteration is.
+        let interval = Duration::from_secs_f64(60.0 * args.checkpoint_minutes);
+        let deadline = dir.as_ref().map(|_| last_checkpoint + interval);
+        solver.run_until(stop - at, threads_used as usize, deadline);
         let elapsed = start.elapsed();
         let done = solver.iterations();
         if done.is_multiple_of(args.report_every) || done == args.iterations {
@@ -306,7 +311,7 @@ pub fn run(args: &Args) -> Result<()> {
         let due_by_count = args
             .checkpoint_every
             .is_some_and(|every| done.is_multiple_of(every));
-        let due_by_time = last_checkpoint.elapsed().as_secs_f64() >= 60.0 * args.checkpoint_minutes;
+        let due_by_time = last_checkpoint.elapsed() >= interval;
         if let Some(dir) = &dir
             && done < args.iterations
             && (due_by_count || due_by_time)

@@ -344,3 +344,39 @@ r4, to 10bb: "
     let same = solver(&["compare-preflop", arg(&last), arg(&last)]).succeeded();
     assert!(value(&same, "Distance").starts_with("0.0000,"));
 }
+
+#[test]
+fn a_slow_run_writes_its_timed_checkpoints_on_time() {
+    // No row and no counted checkpoint falls inside the run, so every checkpoint before the
+    // last is the timer's: one every 0.3 s of a run of a few seconds.
+    let dir = scratch("timed-checkpoints");
+    let run = solver(&[
+        "solve-preflop",
+        "--config",
+        "hu",
+        "--categories",
+        "--iterations",
+        "200000",
+        "--threads",
+        "1",
+        "--report-every",
+        "1000000000",
+        "--checkpoint-minutes",
+        "0.005",
+        "--checkpoint-dir",
+        arg(&dir),
+    ])
+    .succeeded();
+    let written = run.stdout.matches("  checkpoint ").count();
+    assert!(written >= 3, "{written} checkpoints");
+    // Each timed checkpoint stands at the iteration the timer stopped the solver at, and each
+    // left its strategy file.
+    let strategies = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter(|entry| {
+            let name = entry.as_ref().unwrap().file_name();
+            name.to_string_lossy().starts_with("strategy-")
+        })
+        .count();
+    assert_eq!(strategies, written);
+}

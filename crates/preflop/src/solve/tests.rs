@@ -165,3 +165,40 @@ fn a_game_with_other_bucket_counts_is_refused() {
     };
     assert!(Solver::new(&game, &HandCategories, zero).is_err());
 }
+
+#[test]
+fn a_deadline_stops_the_run_between_iterations_and_the_run_carries_on() {
+    use std::time::{Duration, Instant};
+    let game = heads_up();
+    // A deadline already past runs nothing.
+    let mut solver = Solver::new(&game, &HandCategories, params(6)).unwrap();
+    assert_eq!(solver.run_until(1_000, 1, Some(Instant::now())), 0);
+    assert_eq!(solver.iterations(), 0);
+    // A near one stops a long run early, and the run is the next iterations in order: carried
+    // on to 1,500, it is the run of 1,500 in one, bit for bit.
+    let ran = solver.run_until(
+        u64::MAX / 2,
+        1,
+        Some(Instant::now() + Duration::from_millis(30)),
+    );
+    assert!(ran > 0 && ran < 1_000_000, "{ran}");
+    assert_eq!(solver.iterations(), ran);
+    if ran < 1_500 {
+        solver.run(1_500 - ran, 1);
+        let mut whole = Solver::new(&game, &HandCategories, params(6)).unwrap();
+        whole.run(1_500, 1);
+        assert_eq!(whole.regrets(), solver.regrets());
+        assert_eq!(whole.strategy_sums(), solver.strategy_sums());
+    }
+    // On threads the count is the iterations run, all of them in order from the first.
+    let mut threaded = Solver::new(&game, &HandCategories, params(6)).unwrap();
+    let ran = threaded.run_until(
+        u64::MAX / 2,
+        4,
+        Some(Instant::now() + Duration::from_millis(30)),
+    );
+    assert!(ran > 0, "{ran}");
+    assert_eq!(threaded.iterations(), ran);
+    // With no deadline it runs them all.
+    assert_eq!(threaded.run_until(500, 4, None), 500);
+}
