@@ -513,6 +513,30 @@ impl<'a> Solver<'a> {
     pub fn abstraction(&self) -> &dyn CardAbstraction {
         self.abstraction
     }
+
+    /// The regrets and strategy sums as they are stored, for a checkpoint to read and write a
+    /// piece at a time.
+    pub(crate) fn cells(&self) -> (&[AtomicI32], &[AtomicU64]) {
+        (&self.regrets, &self.strategy)
+    }
+
+    /// Sets the iterations run, once a checkpoint has written every cell.
+    pub(crate) fn set_iterations(&mut self, iterations: u64) {
+        self.iterations = iterations;
+    }
+
+    /// Puts every regret and strategy sum back to zero and the iterations to 0, as
+    /// [`Solver::new`] leaves them.
+    pub(crate) fn clear(&mut self) {
+        self.regrets
+            .iter()
+            .for_each(|r| r.store(0, Ordering::Relaxed));
+        let zero = 0f64.to_bits();
+        self.strategy
+            .iter()
+            .for_each(|s| s.store(zero, Ordering::Relaxed));
+        self.iterations = 0;
+    }
 }
 
 #[cfg(test)]

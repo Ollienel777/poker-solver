@@ -35,17 +35,25 @@
 //! Then it removes all but the newest [`KEEP`] checkpoints, and any temporary file left by a run
 //! killed while writing.
 //!
+//! The body is streamed: the regrets and strategy sums go from the solver through the hash and
+//! the zstd encoder [`CHUNK_BYTES`] at a time, and the header, whose length and hash are known
+//! only at the end, is written last over room left for it. A resume streams the other way, from
+//! the decoder straight into the solver's cells. Neither holds a copy of the solver's state, so
+//! a checkpoint adds a chunk and zstd's own working memory to the solve's, whatever its size.
+//!
 //! # Resuming
 //!
 //! [`resume`] reads the checkpoints in the folder, newest first, and loads the first that is
 //! whole into the solver. A file that is damaged, whose header or body does not read or hash as
-//! it should, is skipped, and the skip is reported. A whole file of another config, game,
-//! abstraction or set of parameters is refused with an error that names what differs: a
-//! resumed run must be the run that was stopped (DECISIONS P109).
+//! it should, is skipped, and the skip is reported; the solver is cleared of whatever part of it
+//! was loaded before the damage showed. A file of another config, game, abstraction or set of
+//! parameters is refused, by its header, with an error that names what differs: a resumed run
+//! must be the run that was stopped (DECISIONS P109).
 
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use thiserror::Error;
@@ -67,6 +75,10 @@ pub const KEEP: usize = 2;
 
 /// The zstd level of the body: fast, since a checkpoint is written while the solve waits.
 const LEVEL: i32 = 3;
+
+/// The bytes of body a checkpoint passes through the hash and zstd at a time, a whole number of
+/// regrets and of strategy sums.
+pub const CHUNK_BYTES: usize = 1 << 16;
 
 #[derive(Debug, Error)]
 pub enum CheckpointError {
@@ -276,18 +288,29 @@ fn io(action: &'static str, path: &Path) -> impl FnOnce(std::io::Error) -> Check
     }
 }
 
-/// The body's uncompressed bytes.
-fn body(solver: &Solver) -> Vec<u8> {
-    let regrets = solver.regrets();
-    let strategy = solver.strategy_sums();
-    let mut bytes = Vec::with_capacity(4 * regrets.len() + 8 * strategy.len());
-    for regret in regrets {
-        bytes.extend_from_slice(&regret.to_le_bytes());
+/// Writes the body, each cell's little-endian bytes in the game's order, through `out` a chunk
+/// at a time; returns the FNV-1a hash of the bytes written.
+fn write_body(solver: &Solver, out: &mut impl Write) -> std::io::Result<u64> {
+    let (regrets, strategy) = solver.cells();
+    let mut hash = FNV_OFFSET;
+    let mut chunk = Vec::with_capacity(CHUNK_BYTES);
+    for cells in regrets.chunks(CHUNK_BYTES / 4) {
+        chunk.clear();
+        for cell in cells {
+            chunk.extend_from_slice(&cell.load(Ordering::Relaxed).to_le_bytes());
+        }
+        hash = fnv1a(hash, &chunk);
+        out.write_all(&chunk)?;
     }
-    for sum in strategy {
-        bytes.extend_from_slice(&sum.to_le_bytes());
+    for cells in strategy.chunks(CHUNK_BYTES / 8) {
+        chunk.clear();
+        for cell in cells {
+            chunk.extend_from_slice(&cell.load(Ordering::Relaxed).to_le_bytes());
+        }
+        hash = fnv1a(hash, &chunk);
+        out.write_all(&chunk)?;
     }
-    bytes
+    Ok(hash)
 }
 
 /// Writes the solver's state to a checkpoint in `dir`, made if missing, as the
@@ -295,35 +318,44 @@ fn body(solver: &Solver) -> Vec<u8> {
 /// all. Returns the file's path.
 pub fn save(solver: &Solver, dir: &Path, elapsed: Duration) -> Result<PathBuf, CheckpointError> {
     fs::create_dir_all(dir).map_err(io("make the folder", dir))?;
-    let raw = body(solver);
-    let mut encoder = zstd::Encoder::new(Vec::new(), LEVEL).map_err(io("compress for", dir))?;
-    encoder
-        .include_checksum(true)
-        .map_err(io("compress for", dir))?;
-    encoder.write_all(&raw).map_err(io("compress for", dir))?;
-    let compressed = encoder.finish().map_err(io("compress for", dir))?;
-    let game = solver.game();
-    let header = Header {
-        config: config_hash(game.config()),
-        game: game_hash(game),
-        abstraction: solver.abstraction().fingerprint(),
-        params: solver.params(),
-        iterations: solver.iterations(),
-        seconds: elapsed.as_secs_f64(),
-        regrets: game.regrets_len(),
-        strategy: game.strategy_len(),
-        body_length: compressed.len() as u64,
-        body_hash: fnv1a(FNV_OFFSET, &raw),
-    };
     let name = file_name(solver.iterations());
     let path = dir.join(&name);
     let temporary = dir.join(format!(".{name}.tmp"));
     {
+        let write = io("write", &temporary);
         let mut file = File::create(&temporary).map_err(io("write", &temporary))?;
-        file.write_all(&header.to_bytes())
+        // Room for the header, written once the body's length and hash are known.
+        file.write_all(&[0; HEADER_BYTES])
             .map_err(io("write", &temporary))?;
-        file.write_all(&compressed)
+        let mut encoder = zstd::Encoder::new(BufWriter::new(file), LEVEL)
+            .map_err(io("compress for", &temporary))?;
+        encoder
+            .include_checksum(true)
+            .map_err(io("compress for", &temporary))?;
+        let body_hash = write_body(solver, &mut encoder).map_err(io("write", &temporary))?;
+        let mut file = encoder
+            .finish()
+            .map_err(io("write", &temporary))?
+            .into_inner()
+            .map_err(|error| error.into_error())
             .map_err(io("write", &temporary))?;
+        let length = file.stream_position().map_err(io("write", &temporary))?;
+        let game = solver.game();
+        let header = Header {
+            config: config_hash(game.config()),
+            game: game_hash(game),
+            abstraction: solver.abstraction().fingerprint(),
+            params: solver.params(),
+            iterations: solver.iterations(),
+            seconds: elapsed.as_secs_f64(),
+            regrets: game.regrets_len(),
+            strategy: game.strategy_len(),
+            body_length: length - HEADER_BYTES as u64,
+            body_hash,
+        };
+        file.seek(SeekFrom::Start(0))
+            .and_then(|_| file.write_all(&header.to_bytes()))
+            .map_err(write)?;
         file.sync_all().map_err(io("sync", &temporary))?;
     }
     fs::rename(&temporary, &path).map_err(io("rename", &temporary))?;
@@ -386,86 +418,132 @@ pub struct Resumed {
     pub skipped: Vec<(PathBuf, String)>,
 }
 
-/// Why a checkpoint file is damaged, or `Ok` with its header and body.
-fn read(path: &Path) -> Result<Result<(Header, Vec<u8>), String>, CheckpointError> {
+/// What reading a checkpoint into a solver came to.
+enum Loaded {
+    /// The whole file, now in the solver.
+    Whole(Header),
+    /// A damaged file, and why; the solver may hold part of it.
+    Damaged(String),
+    /// A whole header of another run, and what differs; the solver is untouched.
+    Other(&'static str),
+}
+
+/// Reads the checkpoint at `path` into `solver`, a chunk at a time, if its header is whole and
+/// of this run.
+fn load(solver: &Solver, path: &Path) -> Result<Loaded, CheckpointError> {
     let mut file = File::open(path).map_err(io("open", path))?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).map_err(io("read", path))?;
-    let Some(header) = Header::from_bytes(&bytes) else {
-        return Ok(Err("its header is not a checkpoint's".to_string()));
+    let length = file.metadata().map_err(io("read", path))?.len();
+    let mut head = [0; HEADER_BYTES];
+    if file.read_exact(&mut head).is_err() {
+        return Ok(Loaded::Damaged(
+            "its header is not a checkpoint's".to_string(),
+        ));
+    }
+    let Some(header) = Header::from_bytes(&head) else {
+        return Ok(Loaded::Damaged(
+            "its header is not a checkpoint's".to_string(),
+        ));
     };
-    let compressed = &bytes[HEADER_BYTES..];
-    if compressed.len() as u64 != header.body_length {
-        return Ok(Err(format!(
-            "it is cut short: {} bytes of body where its header says {}",
-            compressed.len(),
+    let body = length - HEADER_BYTES as u64;
+    if body != header.body_length {
+        return Ok(Loaded::Damaged(format!(
+            "it is cut short: {body} bytes of body where its header says {}",
             header.body_length
         )));
     }
-    let raw = match zstd::decode_all(compressed) {
-        Ok(raw) => raw,
-        Err(error) => return Ok(Err(format!("its body does not decompress: {error}"))),
+    let game = solver.game();
+    let what = if header.config != config_hash(game.config()) {
+        Some("config")
+    } else if header.game != game_hash(game)
+        || header.regrets != game.regrets_len()
+        || header.strategy != game.strategy_len()
+    {
+        Some("game")
+    } else if header.abstraction != solver.abstraction().fingerprint() {
+        Some("card abstraction")
+    } else if header.params != solver.params() {
+        Some("set of solve parameters (seed, epochs or strategy interval)")
+    } else {
+        None
     };
-    let expected = 4 * header.regrets + 8 * header.strategy;
-    if raw.len() as u64 != expected || fnv1a(FNV_OFFSET, &raw) != header.body_hash {
-        return Ok(Err("its body does not match its hash".to_string()));
+    if let Some(what) = what {
+        return Ok(Loaded::Other(what));
     }
-    Ok(Ok((header, raw)))
+
+    let mut decoder = match zstd::Decoder::new(file) {
+        Ok(decoder) => decoder,
+        Err(error) => {
+            return Ok(Loaded::Damaged(format!(
+                "its body does not decompress: {error}"
+            )));
+        }
+    };
+    let damaged = |error: std::io::Error| {
+        Loaded::Damaged(format!("its body does not decompress whole: {error}"))
+    };
+    let (regrets, strategy) = solver.cells();
+    let mut hash = FNV_OFFSET;
+    let mut chunk = vec![0; CHUNK_BYTES];
+    for cells in regrets.chunks(CHUNK_BYTES / 4) {
+        let bytes = &mut chunk[..4 * cells.len()];
+        if let Err(error) = decoder.read_exact(bytes) {
+            return Ok(damaged(error));
+        }
+        hash = fnv1a(hash, bytes);
+        for (cell, value) in cells.iter().zip(bytes.as_chunks::<4>().0) {
+            cell.store(i32::from_le_bytes(*value), Ordering::Relaxed);
+        }
+    }
+    for cells in strategy.chunks(CHUNK_BYTES / 8) {
+        let bytes = &mut chunk[..8 * cells.len()];
+        if let Err(error) = decoder.read_exact(bytes) {
+            return Ok(damaged(error));
+        }
+        hash = fnv1a(hash, bytes);
+        for (cell, value) in cells.iter().zip(bytes.as_chunks::<8>().0) {
+            cell.store(u64::from_le_bytes(*value), Ordering::Relaxed);
+        }
+    }
+    // The frame must end here, its checksum read and right.
+    match decoder.read(&mut chunk[..1]) {
+        Ok(0) => {}
+        Ok(_) => {
+            return Ok(Loaded::Damaged(
+                "its body is longer than its header says".to_string(),
+            ));
+        }
+        Err(error) => return Ok(damaged(error)),
+    }
+    if hash != header.body_hash {
+        return Ok(Loaded::Damaged(
+            "its body does not match its hash".to_string(),
+        ));
+    }
+    Ok(Loaded::Whole(header))
 }
 
 /// Loads the newest whole checkpoint in `dir` into `solver`, as the
-/// [module documentation](self#resuming) describes. `None` if the folder holds none.
+/// [module documentation](self#resuming) describes. `None` if the folder holds none whole, and
+/// then the solver is as [`Solver::new`] left it.
 pub fn resume(solver: &mut Solver, dir: &Path) -> Result<Option<Resumed>, CheckpointError> {
-    let game = solver.game();
-    let expected = (
-        config_hash(game.config()),
-        game_hash(game),
-        solver.abstraction().fingerprint(),
-        solver.params(),
-    );
     let mut skipped = Vec::new();
     for (_, path) in list(dir)? {
-        let (header, raw) = match read(&path)? {
-            Ok(read) => read,
-            Err(reason) => {
-                skipped.push((path, reason));
-                continue;
+        match load(solver, &path)? {
+            Loaded::Whole(header) => {
+                solver.set_iterations(header.iterations);
+                return Ok(Some(Resumed {
+                    path,
+                    iterations: header.iterations,
+                    elapsed: Duration::from_secs_f64(header.seconds.max(0.0)),
+                    skipped,
+                }));
             }
-        };
-        let what = if header.config != expected.0 {
-            Some("config")
-        } else if header.game != expected.1 {
-            Some("game")
-        } else if header.abstraction != expected.2 {
-            Some("card abstraction")
-        } else if header.params != expected.3 {
-            Some("set of solve parameters (seed, epochs or strategy interval)")
-        } else {
-            None
-        };
-        if let Some(what) = what {
-            return Err(CheckpointError::Mismatch { path, what });
+            Loaded::Damaged(reason) => {
+                solver.clear();
+                skipped.push((path, reason));
+            }
+            Loaded::Other(what) => return Err(CheckpointError::Mismatch { path, what }),
         }
-        let (regret_bytes, strategy_bytes) = raw.split_at(4 * header.regrets as usize);
-        let regrets: Vec<i32> = regret_bytes
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|&b| i32::from_le_bytes(b))
-            .collect();
-        let strategy: Vec<f64> = strategy_bytes
-            .as_chunks::<8>()
-            .0
-            .iter()
-            .map(|&b| f64::from_le_bytes(b))
-            .collect();
-        solver.restore(header.iterations, &regrets, &strategy);
-        return Ok(Some(Resumed {
-            path,
-            iterations: header.iterations,
-            elapsed: Duration::from_secs_f64(header.seconds.max(0.0)),
-            skipped,
-        }));
     }
     Ok(None)
 }

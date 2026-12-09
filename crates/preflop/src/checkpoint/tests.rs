@@ -1,7 +1,7 @@
 use pk_game::GameConfig;
 
 use super::*;
-use crate::abstraction::HandCategories;
+use crate::abstraction::{CardAbstraction, HandCategories};
 
 fn load(name: &str) -> GameConfig {
     let path = format!("{}/../../configs/{name}.toml", env!("CARGO_MANIFEST_DIR"));
@@ -154,4 +154,72 @@ fn the_header_reads_back() {
     bytes[8] = 2;
     assert_eq!(Header::from_bytes(&bytes), None, "another format version");
     assert_eq!(Header::from_bytes(&bytes[..100]), None, "a short header");
+}
+
+#[test]
+fn a_checkpoint_written_whole_at_once_loads_as_a_streamed_one_does() {
+    // The format before streaming: the body made whole in memory and compressed in one call.
+    // Such a file reads back into the same state, so checkpoints written before still load.
+    let game = heads_up();
+    let mut solver = Solver::new(&game, &HandCategories, params()).unwrap();
+    solver.run(700, 1);
+    let mut raw = Vec::new();
+    for regret in solver.regrets() {
+        raw.extend_from_slice(&regret.to_le_bytes());
+    }
+    for sum in solver.strategy_sums() {
+        raw.extend_from_slice(&sum.to_le_bytes());
+    }
+    let compressed = zstd::encode_all(&raw[..], LEVEL).unwrap();
+    let header = Header {
+        config: config_hash(game.config()),
+        game: game_hash(&game),
+        abstraction: HandCategories.fingerprint(),
+        params: params(),
+        iterations: 700,
+        seconds: 2.0,
+        regrets: game.regrets_len(),
+        strategy: game.strategy_len(),
+        body_length: compressed.len() as u64,
+        body_hash: fnv1a(FNV_OFFSET, &raw),
+    };
+    let dir = scratch("whole-at-once");
+    fs::create_dir_all(&dir).unwrap();
+    let mut bytes = header.to_bytes().to_vec();
+    bytes.extend_from_slice(&compressed);
+    fs::write(dir.join(file_name(700)), &bytes).unwrap();
+    let mut fresh = Solver::new(&game, &HandCategories, params()).unwrap();
+    assert_eq!(resume(&mut fresh, &dir).unwrap().unwrap().iterations, 700);
+    assert_eq!(fresh.regrets(), solver.regrets());
+    assert_eq!(fresh.strategy_sums(), solver.strategy_sums());
+
+    // And a streamed file holds the same body and hash in its header.
+    let streamed = save(&solver, &scratch("streamed"), Duration::from_secs(2)).unwrap();
+    let file = fs::read(&streamed).unwrap();
+    let read = Header::from_bytes(&file).unwrap();
+    assert_eq!(read.body_hash, header.body_hash);
+    assert_eq!(read.body_length as usize, file.len() - HEADER_BYTES);
+    assert_eq!(zstd::decode_all(&file[HEADER_BYTES..]).unwrap(), raw);
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(streamed.parent().unwrap());
+}
+
+#[test]
+fn a_damaged_body_leaves_the_solver_as_new() {
+    let game = heads_up();
+    let dir = scratch("cleared");
+    let mut solver = Solver::new(&game, &HandCategories, params()).unwrap();
+    solver.run(300, 1);
+    let path = save(&solver, &dir, Duration::ZERO).unwrap();
+    // Damage the end of the body: the regrets read before it are loaded, then thrown away.
+    let mut bytes = fs::read(&path).unwrap();
+    let at = bytes.len() - 12;
+    bytes[at] ^= 0x55;
+    fs::write(&path, &bytes).unwrap();
+    let mut fresh = Solver::new(&game, &HandCategories, params()).unwrap();
+    assert_eq!(resume(&mut fresh, &dir).unwrap(), None);
+    assert_eq!(fresh.iterations(), 0);
+    assert!(fresh.regrets().iter().all(|&r| r == 0));
+    assert!(fresh.strategy_sums().iter().all(|&s| s == 0.0));
+    let _ = fs::remove_dir_all(&dir);
 }

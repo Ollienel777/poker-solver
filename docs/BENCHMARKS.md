@@ -816,6 +816,10 @@ The change is `pk_preflop::distance` between successive strategy files (DECISION
 
 `cargo test --release -p pk-cli --test preflop a_multithreaded -- --ignored --nocapture`, on 2026-12-02: `solve-preflop` on 8 threads on hand categories, killed with no warning once its checkpoint at 6 million iterations was written, resumed to 10 million. The resume read the checkpoint at 6,000,000 iterations; the strategy moved 0.2563 between 2 and 4 million and 0.0849 between 8 and 10 million; and the root's average strategy ended 0.3841 from an unbroken run's, when two unbroken runs were 0.3486 apart. On one thread, the fast suite's test holds a killed and resumed run to the run straight through, bit for bit.
 
+### What a checkpoint holds in memory
+
+Since the review of PR #100, a checkpoint streams its body: writing reads the solver's cells 64 kB at a time through the hash and zstd, and resuming decodes straight into them (DECISIONS P109). Measured on 2026-12-09 in release with a probe, removed after, on config C's 8-handed game on hand categories, 2.91 GB of regrets and strategy sums, 20,000 iterations in: the process's peak resident memory rose by 3.0 MB while the checkpoint was written, in 9.5 s, and not at all while it was read back, in 8.2 s. Before, writing held both arrays as vectors and the whole body uncompressed, about twice the state again, and reading held the decompressed body and both vectors, all of which the memory estimate left out. The strategy file written beside each checkpoint (P110) still holds the whole preflop average strategy in memory while it is written; heads-up that is a few kilobytes, and at 8 players it is M8's to bound.
+
 ### Time and memory at 8 players
 
 Memory is counted without building the game (#60 above): at 200 buckets a street, 186.5 GB for A, 644.2 GB for B, 14.9 GB for C and 149.9 GB for D, against 2.8 MB heads-up. Only C fits on this machine, and only on the 9 buckets of hand categories, at 3.97 GB resident; it was timed on 16 threads for speed alone, since play in 3+-way pots is checked only in M8 ([#66](https://github.com/Ollienel777/poker-solver/issues/66)):
