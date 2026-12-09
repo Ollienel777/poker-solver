@@ -111,8 +111,9 @@ open_sb = 3.0
 threebet_ip = 3.0       # × the raise faced
 threebet_oop = 4.0
 fourbet = 2.3
-allin_threshold = 0.40  # offer all-in once a raise would commit > 40% of stack
-limps = false
+allin_threshold = 0.40  # a raise that would commit > 40% of the live stack goes all-in
+limps = "blinds"        # only the blinds may complete (DECISIONS D26)
+iso_per_limper = 1.0    # a raise over limpers adds 1 effective blind per limper
 max_raises = 4
 
 [postflop]               # exact postflop solver
@@ -122,10 +123,17 @@ river = { bets = [0.33, 0.75], raises = [3.0], allin = true }
 max_raises = 3           # raises per street after the opening bet, all-in raises included
 allin_threshold = 0.67   # a bet or raise that would commit more than 67% of the stack goes all-in
 
-[abstract_postflop]      # the small tree inside the preflop solve
+[abstract_postflop]      # the small tree inside the preflop solve, on a street two players start
 bets = [0.75]
 raises = [3.0]
 allin = true
+max_raises = 3
+allin_threshold = 0.67
+
+[abstract_postflop.multiway]   # a street three or more players start (DECISIONS D27)
+bets = [0.75]
+raises = []
+allin = false
 ```
 
 Postflop bets are fractions of the pot, and raises go to a multiple of the bet faced. `allin = true` adds all-in as one more bet and one more raise. Two rules apply to every street (DECISIONS P15). `max_raises` caps the raises on a street after its opening bet, and 0 means no raises. `allin_threshold` turns into all-in any bet or raise that would leave a player with more than that fraction of the effective stack put in; 1 turns nothing. All sizes are placeholders to tune.
@@ -161,7 +169,13 @@ Button (Mississippi) straddles are not modelled (DECISIONS D15). They can't be d
   - `Terminal { street, outcome: Fold { winner } | Showdown, contributions }`
 
   Contributions are the chips each player put in during the tree, and the pot is the root pot plus both. The tree does not depend on the cards. A chance node has one child, the betting that follows whatever card falls, and the solver keeps per-card data itself.
-- **Two builders.** The heads-up postflop builder (`pk_game::tree`, M3) takes the root street, the pot, the effective stack and a `PostflopSizing`. That is `[postflop]`, or `[abstract_postflop]` repeated on every street. The N-player preflop builder (M7) reads `[preflop]`. Both use the rules in `pk_game::rules`, which never assume two players: whole-chip rounding, the minimum raise, the all-in conversions, the raise cap and duplicate removal.
+- **Three builders.** The heads-up postflop builder (`pk_game::tree`, M3) takes the root street, the pot, the effective stack and a `PostflopSizing`, which is `[postflop]`. The N-player preflop builder (`pk_game::preflop`, M7) takes a config and reads its forced bets and `[preflop]`. The abstract postflop builder (`pk_game::abstract_tree`, M7) makes the small tree inside the preflop solve for 2 to 9 players from the flop, with `[abstract_postflop]` on a street two players start and `[abstract_postflop.multiway]` on one that three or more start (DECISIONS D27, P99). At two players it is node for node the heads-up postflop tree of `[abstract_postflop]`, and it can count a tree's nodes without building it. All three use the rules in `pk_game::rules`, which never assume two players: whole-chip rounding, the minimum raise, the all-in conversions, the raise cap and duplicate removal.
+- **Preflop rules.** The `pk_game::preflop` module documentation states them precisely (DECISIONS D26, P97). In short:
+  - Players act in the order the forced bets give. Facing only the blinds, a player folds or raises, except that a player who posted a blind smaller than the effective blind may complete. A player with nothing to call checks or raises.
+  - A node has at most one raise, sized by how many came before it. The open goes to `open` × the effective blind (`open_sb` from the SB), or over limpers to `open` + `iso_per_limper` per limper. The 3-bet goes to `threebet_ip` or `threebet_oop` × the raise faced, by whether the 3-bettor acts after the opener once the flop is dealt, and every later raise to `fourbet` ×.
+  - A raise that would commit more than `allin_threshold` of the live stack becomes all-in, as postflop. After `max_raises` raises, the open the first, only fold and call remain.
+  - Each line ends with a fold, with an all-in that runs the board out, or at the flop with the players still in and what each put in.
+  - A node is named by its line, `BTN r2.5, SB f, BB c`, as a range file writes it; folds may be left out when finding one (P98).
 - **Postflop rules.** The `pk_game::tree` module documentation states them precisely. In short:
   - OOP acts first on every street.
   - With no bet to face, a player checks, or bets `f` × the pot for each entry of the street's `bets`, at least 1bb.
@@ -173,7 +187,7 @@ Button (Mississippi) straddles are not modelled (DECISIONS D15). They can't be d
   - A call or a check behind ends the street. On the river that is a showdown. Earlier, it leads to a chance node and the next street. Players who are all-in before the river pass through the remaining chance nodes to a showdown, with no decisions.
 - **Tokens.** Each action prints its path token: `x`, `c`, `f`, `b33` (from the size 0.33), `r3` (from the size 3) or `a`. A size lifted by the minimum bet or raise keeps its token. `PostflopTree::find` takes a path of tokens, such as `x b50`, to its node, and an error names the token that did not match and lists the actions available there. A path stops at a chance node of the betting tree. The postflop game's public tree, which has a node for every card, reads card tokens as well, as in `x b50 c 7s x` ([the game](#the-game)).
 - **Size limit.** The builder refuses a tree of more than `max_nodes` nodes, one million by default (about 100 MB), instead of allocating without bound. Trees with many sizes over three streets grow fast.
-- **Node counts.** Every tree reports node counts per street: player nodes, actions, chance nodes, folds and showdowns. A chance node counts on the street it deals. The memory estimators start from these counts.
+- **Node counts.** Every tree reports node counts per street: player nodes, actions, chance nodes, folds and showdowns. A chance node counts on the street it deals. The memory estimators start from these counts. The preflop tree reports its player nodes, actions, folds and all-ins, and its flops by how many players see them; at 8 players they run to about a million decisions ([BENCHMARKS.md](BENCHMARKS.md#the-preflop-tree-59)), so its limit is ten million nodes.
 
 ## cfr
 
@@ -191,13 +205,14 @@ Each module's doc comment is the exact specification of what it computes. This s
 - **`kuhn` and `leduc`.** The two test games. Leduc treats its six cards as distinct, which gives 936 information sets (DECISIONS P21).
 - **`mccfr`.** External-sampling MCCFR over the same `Game` trait, seeded and reproducible. The average strategy accumulates in a separate pass that samples the player's own actions, and discounts are applied lazily when an information set is next touched (DECISIONS P19).
 - **`vector`.** `PublicGame` is the trait a game implements for public-tree CFR: the tree, the deal, the hands a chance outcome rules out, and the values at a terminal given the opponent's reach. `VectorCfr` is the solver over it. Each player node holds per-hand arrays, and a traversal passes the opponent's reach vector down and returns per-hand counterfactual values. A walk allocates nothing per node: each node with children holds its vectors in a frame from a stack of frames, one per depth, kept from walk to walk, and the game gets room of its own at a terminal, so that after the first iteration an iteration allocates nothing (DECISIONS P45, P46). Called on a thread of a rayon pool of more than one thread, the walks of an iteration, a best response and an expected value run the children of the first chance node on each line as rayon tasks, each on the rows of its own subtree and with a workspace of its own, and the chance node adds up the values they return in outcome order, so that every result is bit for bit the walk on one thread's whatever the thread count; outside a pool, or on one thread, they run on the calling thread as before (DECISIONS P51 to P54). A chance outcome may have *images*, other outcomes the game has merged into it, each given by a permutation of each player's hands (`PublicGame::images`, none by default): every walk walks the outcome's subtree once and adds, after its values, each image's, read through its permutation, in the game's order on one thread and in the parallel walk alike (DECISIONS P57). A game may also name the hands that are *alike* at a node, whose values a symmetry makes equal (`PublicGame::alike`, none by default): the CFR walk gives each hand its class's first hand's value at every terminal and chance node, so that floating point cannot round alike hands apart (DECISIONS P63). How `VectorCfr` holds its regrets and strategy sums is its second type parameter, a sealed `Storage`: `F32Storage`, the default, as `f32` slices updated by `regret`'s functions, or `CompressedStorage`, as 16-bit codes with one scale per node (`compressed`, below; DECISIONS P65). `public_leduc` puts Leduc on the trait. `vector_best_response` gives best response, each player's expected value under a profile, and the zero-sum exploitability in the same form, each validated against its scalar counterpart on Leduc; `vector_best_response_value` gives a best response's value by the same walk without keeping its strategy, which is what a measurement needs (DECISIONS P64).
+- **`integer`.** The storage of a Monte Carlo run of hundreds of millions of iterations, as Pluribus keeps it: regrets as `i32` in the game's unit, rounded when added, saturating and floored at -310,000,000, with an integer regret matching; strategy sums as `f64`; and linear weighting applied in epochs, `k / (k + 1)` at the end of epoch `k` for the first few epochs (DECISIONS P103, P104). The preflop solver uses it (#84).
 - **`compressed`.** Regrets as `i16` codes and strategy sums as `u16` codes, each node's slice with one `f32` scale. Regrets are requantized at every update, the scale set by the slice's largest magnitude; strategy sums take the discount on the scale, add each increment to its code, and are requantized only when a code would overflow. Regret matching and the average strategy read the codes, since neither depends on the scale. Every code is rounded with one offset for the node's update, from a Weyl sequence over the iterations that starts at a place hashed from the node, so that the rounding errors of a slowly changing value cancel over the iterations, and alike hands and the thread count change nothing (DECISIONS P66). It halves the memory of the regrets and strategy sums, and a solve under it stops improving at a few thousandths of a percent of the pot where an `f32` solve goes on ([BENCHMARKS.md](BENCHMARKS.md#16-bit-storage-41)).
 
 The preflop solver samples private cards, so its regret updates are scalar per information set. The postflop solver needs the vector form so that range-against-range terminal evaluation costs O(n) instead of O(n²). Both forms are validated on Leduc in M2, before either poker solver exists.
 
 **How the vector form is held to the scalar one.** From the same stored state, one iteration of each agrees within one `f32` rounding under every schedule, checked for 5,000 iterations on Leduc. Run side by side on Leduc, vanilla CFR and DCFR match exactly at every count up to 5,000, while CFR+ and linear CFR part after about 10 and 130 iterations. The cause is rounding, not a difference in the algorithm: every schedule but vanilla CFR can grow a one-ulp difference in a single regret past 1e-6 within tens of iterations, and DCFR matches on Leduc only because its two runs rarely round differently (DECISIONS P20). Any change that reorders a sum, such as a faster terminal sweep or a threaded reduction, should therefore be checked one iteration at a time from the same state, not by comparing long runs.
 
-**Precision.** `f32` storage sets two limits. CFR+ and DCFR stop improving on Leduc near an exploitability of 1e-5 chips, which is far below the postflop target; under 16-bit storage the floor is near 2e-4 chips (DECISIONS P66). And the schedules stop weighing iterations as documented after about 10^7 iterations: the linear discount rounds to 1 from iteration 2^25, and a strategy sum fed 1 per iteration stops growing at 2^24. Postflop solves run thousands of iterations, so only the preflop solver has to deal with this, with wider storage for long runs ([#84](https://github.com/Ollienel777/poker-solver/issues/84)).
+**Precision.** `f32` storage sets two limits. CFR+ and DCFR stop improving on Leduc near an exploitability of 1e-5 chips, which is far below the postflop target; under 16-bit storage the floor is near 2e-4 chips (DECISIONS P66). And the schedules stop weighing iterations as documented after about 10^7 iterations: the linear discount rounds to 1 from iteration 2^25, and a strategy sum fed 1 per iteration stops growing at 2^24. Postflop solves run thousands of iterations, so only the preflop solver has to deal with this, which it does with `integer`'s storage (DECISIONS P103, P104).
 
 ## postflop
 
@@ -412,33 +427,40 @@ Each street starts at about 200 buckets, tuned against the preflop memory budget
 
 ## preflop
 
-**The abstracted game.**
+**The abstracted game** (`pk_preflop::game`, DECISIONS P99 to P102).
 
-- A preflop information set is (169 class, preflop node).
-- A postflop information set is (street bucket, node) in the small abstract tree attached to each preflop line that sees a flop.
-- Storage is dense arrays indexed by node and bucket, with offsets computed from the tree. There are no hash maps.
+- The game is the config's preflop tree with, under each line that ends at a flop, a chance node that deals the flop and the abstract postflop tree of the players who see it, built from their pot and chips behind. Flops with the same players, pot and stack share one tree's shape, but each has nodes and regrets of its own. A line that ends all-in before the flop is a showdown on the deal's five cards.
+- A preflop information set is (169 class, preflop node). A postflop information set is (street bucket, node): the class and earlier buckets are forgotten, while the node carries the whole public line.
+- Storage is dense. Each decision owns a row of regrets per class or bucket, as long as its actions, at an offset in one array given by pre-order, and each preflop decision owns a row of strategy sums in a second array. A node's index finds its rows; there are no hash maps.
+- Payoffs count from the start of the hand, antes and blinds included, and sum to minus the rake over the seats. The rake is the postflop solver's. With `no_flop_no_drop`, as every config sets it, a fold before the flop pays none; without it, it is raked too. An all-in before the flop is raked either way, since its board is dealt. At a fold the uncalled part of the winner's bet comes back unraked, and at a showdown the best hands split the pot.
+- **Buckets.** The card abstraction is a trait, `CardAbstraction` (P101). `BucketFiles` maps M6's `flop.pkb`, `turn.pkb` and `river.pkb` from one folder, about 277 MB shared between processes, and gives a hand's bucket on a street by `BucketFile::bucket_of`; each street's bucket count, from its file's header, sizes that street's rows. Tests use `HandCategories`, the category of the best five cards, which needs no file. The solver deals every card of a hand before it walks the game, so each player's bucket on each street is looked up once a deal, and a showdown is decided by the real cards: buckets limit what a player knows, not what it wins.
+- **Memory.** `GameSize::of` counts the game from the preflop tree and the abstract trees' counts without building it, and `Game::new` refuses a game whose estimate is over the limit, 10 GB by default (D17), before allocating it. `solver estimate-preflop` prints the estimate ([BENCHMARKS.md](BENCHMARKS.md#the-abstracted-game-60)): 2.8 MB heads-up, and 15 GB to 644 GB for the 8-handed configs at 200 buckets a street.
 
-**Algorithm.** External-sampling MCCFR. Each iteration samples a full deal (every hand and the board) and a traverser. It explores every action of the traverser and samples one action for each other player and for chance. Averaging is linear or discounted.
+**Algorithm** (`pk_preflop::solve`, DECISIONS P103 to P108). External-sampling MCCFR, the algorithm of `pk_cfr::mccfr` on the game's dense rows. Each iteration takes every seat in turn: a strategy pass on a fresh deal, then a regret pass on another. A deal is every hand and the whole board, so chance is sampled once, up front. The regret pass explores every action of its seat and samples one action for each other seat from its current strategy, by class before the flop and by bucket after it. Every draw of iteration `t` comes from stream `t` of the seeded generator, so a run cut into pieces, or resumed, is the run in one. The solver is held to the exact equilibrium of heads-up push or fold at 10bb in a slow test (P108).
 
 - **Average strategy only at preflop nodes.** The preflop strategy is the only one exported. Postflop nodes play their current regret-matched strategy, as in Pluribus, which saves most of the average-strategy memory (DECISIONS P6).
-- **Compact regrets.** Regrets are `i32` with a floor, or `i16` with a scale if memory requires it.
-- **Threading.** Threads share the regret arrays and update them with relaxed atomics. A single-thread deterministic mode exists for tests.
+- **Compact regrets.** Regrets are `i32` in chips with Pluribus's floor, strategy sums `f64`, and iterations weigh linearly by epochs (DECISIONS P103, P104); `i16` with a scale stays an option for M8 if memory requires it. The strategy pass stops at the flop and runs every `strategy_interval` iterations (P105).
+- **Threading.** Threads take iterations from a shared counter and update the shared rows with relaxed atomic loads and stores, without locks (P107). One thread gives the same bits every run, and the tests use it; more do not.
 
 ### Multiway pots
 
-At an 8-handed table many preflop lines reach 3- or 4-way flops, and the 4bb of antes in C and D make that more common. The exact postflop solver is heads-up only, but the abstracted game still has to play those pots. The options and a recommendation are in the multiway decision issue. Whichever option is chosen, the abstract tree builder should handle any player count from the start: that is cheap now and expensive to add later.
+At an 8-handed table many preflop lines reach 3- or 4-way flops, and the 4bb of antes in C and D make that more common. The exact postflop solver is heads-up only, but the abstracted game still has to play those pots. They are played on a minimal tree (DECISIONS D27): one abstract postflop builder serves any number of players, and each street's sizing follows how many players start it, `[abstract_postflop]` for two and `[abstract_postflop.multiway]`, one bet size and no raises, for three or more. A 3-way flop that is heads-up by the turn plays the heads-up sizing from the turn on. M8 measures what this costs at 8 players; if it is too much, pots of four or more check down to the river instead.
 
 ### Checkpoints
 
-- **Timing and safety.** Written every 15 to 30 minutes (configurable). Each write is atomic: write a temporary file, fsync, rename. The last two are kept.
-- **Header.** Magic, format version, hashes of the config, tree and abstraction, iteration count, RNG state and elapsed time. Resume refuses a checkpoint whose hashes do not match.
-- **Test.** A deterministic single-thread run of 2N iterations must equal N iterations, a kill, a resume and N more, bit for bit.
-- **On AWS.** Checkpoints sync to S3, so a spot interruption loses at most one interval.
+`pk_preflop::checkpoint` (DECISIONS P109).
+
+- **Timing and safety.** `solve-preflop` writes one every `--checkpoint-minutes`, 20 by default, every `--checkpoint-every` iterations if given, and at the end. A timed checkpoint comes on time however slow an iteration is: the solver stops between iterations once one is due (`Solver::run_until`), rather than at the next `--report-every` row, which at 8 players could be over an hour away. Each write is atomic: a temporary file, synced, then renamed to `checkpoint-NNNNNNNNNNNN.pkc`, named by its iterations. The last two are kept, and a temporary file left by a kill is removed at the next write.
+- **Contents.** A 128-byte header: magic, format version, hashes of the config (the fields the preflop game depends on) and of the game's nodes, the card abstraction's fingerprint, the solve's parameters, the iteration count, the seconds run, and the body's length and hash. Then the regrets and strategy sums as one zstd frame. There is no generator state: iteration `t`'s draws follow from the seed and `t` (P107).
+- **Resuming.** `--resume` loads the newest file that is whole, reporting any newer one it skips as damaged, and refuses a file of another config, game, abstraction or set of parameters, naming which. Without `--resume`, a folder that already holds checkpoints is refused, so two runs never mix.
+- **Tests.** On one thread, 2N iterations straight equal N iterations, a checkpoint, a new solver, a resume and N more, bit for bit. In the slow suite the `solver` binary on 8 threads is killed with no warning after a checkpoint, resumed, and its strategy compared with an unbroken run's.
+- **On AWS.** Checkpoints sync to S3, so a spot interruption loses at most one interval (M8).
 
 ### Output
 
-- **Strategy.** For each preflop node, a 169 × actions frequency table as JSON.
-- **Range files.** For every line that reaches a heads-up flop, a range file with the reach-weighted ranges. Formations are named `<last aggressor>_vs_<caller>_<pot>`, where pot is SRP, 3BP, 4BP or LP (limped, with the out-of-position player first). For example, `BTN_vs_BB_SRP` or `BB_vs_BTN_3BP`.
+- **Strategy** (`pk_preflop::export`, DECISIONS P110). Beside each checkpoint, `strategy-NNNNNNNNNNNN.json`: for each preflop decision, its line, its actor, its actions and a 169 × actions table of the average strategy. `solver inspect-preflop` prints a decision's frequencies over the actor's range and a 13×13 grid per action, and with `--against` compares an action with a range file's side, as the M7 gate reads a recorded chart.
+- **Convergence.** At each checkpoint `solve-preflop` prints how far the strategy moved since the last: the mean L1 distance over the preflop decisions, weighted by how often play reaches each, of the actor's range's strategies. `solver compare-preflop A B` gives the same distance between any two files, which for two seeds at the same iterations is the seed-to-seed distance the brief's multiway caveat asks for.
+- **Range files** (M8). For every line that reaches a heads-up flop, a range file with the reach-weighted ranges. Formations are named `<last aggressor>_vs_<caller>_<pot>`, where pot is SRP, 3BP, 4BP or LP (limped, with the out-of-position player first). For example, `BTN_vs_BB_SRP` or `BB_vs_BTN_3BP`.
 
 ## cli
 
@@ -452,8 +474,10 @@ The binary is `solver`.
 | `estimate --ranges F --board B [--tree T]`, or `--spot P` (the memory estimate only) | M5 |
 | `serve FOLDER [--port 8080] [--max-memory 10] [--ranges reference/ranges] [--trees configs/trees]`: the viewer's page and its JSON, from a folder of solution files, and solves started from the page into it, on 127.0.0.1 only | M5b (DECISIONS D24, D25) |
 | `build-buckets --street flop\|turn\|river [--buckets 200] [--bins 50] [--iterations 100] [--seed 1] [--out buckets] [--threads N] [--force]` | M6 |
-| `solve-preflop --config a [--iters N] [--checkpoint-dir D] [--resume]` | M7 |
-| `inspect-preflop --config a --node "UTG r BTN c"` | M7 |
+| `estimate-preflop --config a [--buckets buckets] [--max-memory 10]`: the abstracted game's size and the memory a preflop solve would need, counted without building it | M7 |
+| `solve-preflop --config a [--buckets buckets \| --categories] [--iterations N] [--threads N] [--seed N] [--discount-every N] [--discount-epochs N] [--strategy-interval N] [--report-every N] [--max-memory 10] [--checkpoint-dir runs/preflop-a] [--checkpoint-minutes 20] [--checkpoint-every N] [--resume \| --no-checkpoints]` | M7 |
+| `inspect-preflop FILE [--node "BTN r2.5"] [--against RANGE_FILE --side oop\|ip --action TOKEN]`: a strategy file's decision, its frequencies and grids, and an action against a range file | M7 |
+| `compare-preflop A B [--top 10]`: the reach-weighted distance between two strategy files | M7 |
 | `export-ranges --config a --formation BTN_vs_BB_SRP \| --all` | M8 |
 
 A node path is a space-separated list of actions:

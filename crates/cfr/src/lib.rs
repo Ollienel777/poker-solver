@@ -1,9 +1,11 @@
 //! Regret matching, discount schedules, toy-game CFR and best response.
 //!
-//! This crate knows nothing about poker. It is built in milestone M2.
+//! This crate knows nothing about poker. It is built in milestone M2; [`integer`], the
+//! storage of long Monte Carlo runs, in M7.
 
 pub mod best_response;
 pub mod compressed;
+pub mod integer;
 pub mod kuhn;
 pub mod leduc;
 pub mod mccfr;

@@ -6,3 +6,15 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+pk-abstraction = { path = "../abstraction" }
+pk-cfr = { path = "../cfr" }
+pk-core = { path = "../core" }
+pk-game = { path = "../game" }
+rand_chacha.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+zstd.workspace = true
+
+[dev-dependencies]
+rayon.workspace = true

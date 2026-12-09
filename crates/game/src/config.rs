@@ -100,10 +100,26 @@ pub struct PreflopSizing {
     pub threebet_oop: f64,
     /// The 4-bet, as a multiple of the 3-bet faced.
     pub fourbet: f64,
-    /// All-in is offered once a raise would commit more than this fraction of the stack.
+    /// A raise that would commit more than this fraction of the live stack becomes all-in.
     pub allin_threshold: f64,
-    pub limps: bool,
+    /// Who may call the effective blind before anyone raises.
+    pub limps: Limps,
+    /// A raise over limpers goes to `open` plus this many effective blinds per limper.
+    pub iso_per_limper: f64,
+    /// The most raises before the flop, the open included. After that many, a player facing a
+    /// raise may only fold or call.
     pub max_raises: u32,
+}
+
+/// Who may call the effective blind before anyone raises (DECISIONS D26).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Limps {
+    /// Nobody: facing only the blinds, a player folds or raises, and the closer checks or raises.
+    None,
+    /// A player who posted a live blind smaller than the effective blind may call it, which is
+    /// completing. Every other player folds or raises.
+    Blinds,
 }
 
 /// Bet and raise sizes for one street. [`crate::tree`] states exactly how they become actions.
@@ -185,7 +201,42 @@ pub struct GameConfig {
     /// Sizes for the exact postflop solver.
     pub postflop: PostflopSizing,
     /// Sizes for the small postflop tree inside the preflop solve.
-    pub abstract_postflop: StreetSizing,
+    pub abstract_postflop: AbstractSizing,
+}
+
+/// The sizing of the small postflop tree inside the preflop solve (DECISIONS D27): one sizing
+/// for every street that two players start, another for every street that three or more start,
+/// and the two rules of [`PostflopSizing`] for both.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AbstractSizing {
+    /// Bet sizes on a heads-up street, as fractions of the pot.
+    pub bets: Vec<f64>,
+    /// Raise sizes on a heads-up street.
+    pub raises: Vec<f64>,
+    /// When true, all-in is offered as one more bet and raise on a heads-up street.
+    pub allin: bool,
+    pub max_raises: u32,
+    pub allin_threshold: f64,
+    /// The sizing of a street that three or more players start.
+    pub multiway: StreetSizing,
+}
+
+impl AbstractSizing {
+    /// The sizing of a tree whose streets all start heads-up.
+    pub fn heads_up(&self) -> PostflopSizing {
+        let street = StreetSizing {
+            bets: self.bets.clone(),
+            raises: self.raises.clone(),
+            allin: self.allin,
+        };
+        PostflopSizing::uniform(street, self.max_raises, self.allin_threshold)
+    }
+
+    /// The sizing of a tree whose streets all start with three or more players.
+    pub fn multiway(&self) -> PostflopSizing {
+        PostflopSizing::uniform(self.multiway.clone(), self.max_raises, self.allin_threshold)
+    }
 }
 
 #[derive(Deserialize)]
@@ -200,7 +251,7 @@ struct RawConfig {
     rake: RawRake,
     preflop: PreflopSizing,
     postflop: PostflopSizing,
-    abstract_postflop: StreetSizing,
+    abstract_postflop: AbstractSizing,
 }
 
 #[derive(Deserialize)]
@@ -430,12 +481,27 @@ impl GameConfig {
             let reason = format!("is {threshold}; it must be more than 0 and at most 1");
             return Err(invalid("preflop.allin_threshold", reason));
         }
+        let iso = preflop.iso_per_limper;
+        if !(iso.is_finite() && (0.0..=MAX_RAISE_MULTIPLE).contains(&iso)) {
+            let reason = format!(
+                "is {iso}; it is the effective blinds a raise adds per limper, from 0 to \
+                 {MAX_RAISE_MULTIPLE}"
+            );
+            return Err(invalid("preflop.iso_per_limper", reason));
+        }
         if preflop.max_raises == 0 {
             return Err(invalid("preflop.max_raises", "is 0; it must be at least 1"));
         }
 
         self.postflop.check("postflop")?;
-        check_street("abstract_postflop", &self.abstract_postflop)?;
+        let abstract_postflop = &self.abstract_postflop;
+        check_street("abstract_postflop", &abstract_postflop.heads_up().flop)?;
+        check_street("abstract_postflop.multiway", &abstract_postflop.multiway)?;
+        let threshold = abstract_postflop.allin_threshold;
+        if !(threshold > 0.0 && threshold <= 1.0) {
+            let reason = format!("is {threshold}; it must be more than 0 and at most 1");
+            return Err(invalid("abstract_postflop.allin_threshold", reason));
+        }
         Ok(())
     }
 
@@ -500,11 +566,83 @@ mod tests {
             assert_eq!(config.rake.cap, cap_bb * CHIPS_PER_BB);
             assert!(config.rake.no_flop_no_drop);
             assert_eq!(config.preflop.open, 2.5);
+            assert_eq!(config.preflop.limps, Limps::Blinds);
+            assert_eq!(config.preflop.iso_per_limper, 1.0);
             assert_eq!(config.postflop.river.bets, [0.33, 0.75]);
             assert!(config.postflop.river.allin && !config.postflop.flop.allin);
             assert_eq!(config.postflop.max_raises, 3);
             assert_eq!(config.postflop.allin_threshold, 0.67);
             assert_eq!(config.abstract_postflop.bets, [0.75]);
+        }
+    }
+
+    #[test]
+    fn the_heads_up_config_loads() {
+        let config = load("hu");
+        assert_eq!(config.name, "HU");
+        assert_eq!(config.players, 2);
+        assert_eq!(config.stack, 100 * CHIPS_PER_BB);
+        // The button posts the small blind.
+        assert_eq!(config.blind(Position::Btn), 50);
+        assert_eq!(config.blind(Position::Bb), 100);
+        assert_eq!(config.rake.percent, 0.0);
+        assert_eq!(config.preflop.limps, Limps::Blinds);
+    }
+
+    #[test]
+    fn limps_and_the_raise_over_them_are_checked() {
+        let none = CONFIG_C.replacen("limps = \"blinds\"", "limps = \"none\"", 1);
+        assert_eq!(
+            GameConfig::from_toml(&none).unwrap().preflop.limps,
+            Limps::None
+        );
+        // Open limps from any seat are not modelled (DECISIONS D26), nor is the old flag.
+        for limps in ["limps = \"any\"", "limps = false"] {
+            let text = CONFIG_C.replacen("limps = \"blinds\"", limps, 1);
+            assert!(
+                matches!(GameConfig::from_toml(&text), Err(ConfigError::Toml(_))),
+                "{limps}"
+            );
+        }
+        for iso in ["-1.0", "21.0", "nan"] {
+            assert_eq!(
+                rejected_field("iso_per_limper = 1.0", &format!("iso_per_limper = {iso}")),
+                "preflop.iso_per_limper"
+            );
+        }
+        let zero = CONFIG_C.replacen("iso_per_limper = 1.0", "iso_per_limper = 0.0", 1);
+        assert!(GameConfig::from_toml(&zero).is_ok());
+    }
+
+    #[test]
+    fn the_abstract_tree_has_two_rules_and_a_multiway_sizing() {
+        let config = load("a");
+        let sizing = &config.abstract_postflop;
+        assert_eq!((sizing.max_raises, sizing.allin_threshold), (3, 0.67));
+        assert_eq!(sizing.multiway.bets, [0.75]);
+        assert!(sizing.multiway.raises.is_empty() && !sizing.multiway.allin);
+        assert_eq!(sizing.heads_up().river.raises, [3.0]);
+        assert!(sizing.multiway().turn.raises.is_empty());
+
+        let multiway = "[abstract_postflop.multiway]  # a street three or more players start: \
+                        one bet, no raises (D27)\nbets = [0.75]";
+        assert_eq!(
+            rejected_field(multiway, &multiway.replace("[0.75]", "[]")),
+            "abstract_postflop.multiway.bets"
+        );
+        let threshold = "allin_threshold = 0.67\n\n[abstract_postflop.multiway]";
+        assert_eq!(
+            rejected_field(threshold, &threshold.replace("0.67", "1.5")),
+            "abstract_postflop.allin_threshold"
+        );
+        // The rules are required, and the multiway sizing too.
+        for missing in ["max_raises = 3          # as [postflop]\n", multiway] {
+            let text = CONFIG_C.replacen(missing, "", 1);
+            assert_ne!(text, CONFIG_C);
+            assert!(matches!(
+                GameConfig::from_toml(&text),
+                Err(ConfigError::Toml(_))
+            ));
         }
     }
 

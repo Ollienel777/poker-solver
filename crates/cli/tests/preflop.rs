@@ -1,0 +1,382 @@
+//! The preflop commands through the binary.
+
+mod common;
+
+use common::{Run, arg, scratch, solver};
+
+/// The value of a report line: what follows its label, padded to 13 characters.
+fn value<'a>(run: &'a Run, label: &str) -> &'a str {
+    &run.line(label)[13..]
+}
+
+#[test]
+fn estimate_preflop_counts_the_heads_up_game_and_says_a_solve_would_run() {
+    let empty = scratch("estimate-preflop-hu");
+    let run = solver(&[
+        "estimate-preflop",
+        "--config",
+        "hu",
+        "--buckets",
+        arg(&empty),
+    ])
+    .succeeded();
+    assert!(value(&run, "Config").starts_with("HU, from "));
+    assert!(
+        value(&run, "Buckets")
+            .starts_with("200 a street, the default, assumed because the files could not be read")
+    );
+    assert_eq!(
+        value(&run, "Preflop"),
+        "10 decisions with 27 actions; 9 folds, 2 all-ins and 7 flops"
+    );
+    assert_eq!(value(&run, "Flops"), "7 heads-up");
+    assert_eq!(
+        value(&run, "Game"),
+        "3,691 nodes; 652,163 regrets and 4,563 strategy sums"
+    );
+    assert!(
+        run.stdout
+            .contains("A solve would run: the game needs 2.8 MB")
+    );
+}
+
+#[test]
+fn estimate_preflop_says_an_8_handed_game_would_be_refused() {
+    let empty = scratch("estimate-preflop-a");
+    let run = solver(&[
+        "estimate-preflop",
+        "--config",
+        "configs/a.toml",
+        "--buckets",
+        arg(&empty),
+    ])
+    .succeeded();
+    assert_eq!(
+        value(&run, "Flops"),
+        "180,648 heads-up, 257,931 3-way, 202,385 4-way, 95,155 5-way, 27,019 6-way, 4,320 7-way \
+         and 302 8-way"
+    );
+    assert!(run.stdout.contains(
+        "A solve would be refused: the game needs 186.52 GB, more than the limit of 10.00 GB."
+    ));
+    // A limit as large as the estimate lets it run.
+    let run = solver(&[
+        "estimate-preflop",
+        "--config",
+        "a",
+        "--buckets",
+        arg(&empty),
+        "--max-memory",
+        "200",
+    ])
+    .succeeded();
+    assert!(run.stdout.contains("A solve would run"));
+}
+
+#[test]
+fn estimate_preflop_names_a_config_it_cannot_load() {
+    let message = solver(&["estimate-preflop", "--config", "nosuch"]).failed(1);
+    assert!(
+        message.contains("could not load the config `nosuch`"),
+        "{message}"
+    );
+    assert!(
+        message.contains("give a config's name, such as `a`"),
+        "{message}"
+    );
+}
+
+#[test]
+fn solve_preflop_runs_the_heads_up_game_on_hand_categories() {
+    let run = solver(&[
+        "solve-preflop",
+        "--config",
+        "hu",
+        "--categories",
+        "--iterations",
+        "20000",
+        "--report-every",
+        "10,000",
+        "--threads",
+        "1",
+        "--discount-every",
+        "5000",
+        "--no-checkpoints",
+    ])
+    .succeeded();
+    assert!(
+        value(&run, "Buckets")
+            .starts_with("9 on the flop, 9 on the turn and 9 on the river, from hand categories")
+    );
+    assert!(value(&run, "Game").starts_with("3,691 nodes; 33,705 regrets and 4,563 strategy sums"));
+    assert!(value(&run, "Solve").starts_with(
+        "20,000 iterations on 1 thread, seed 1; epochs of 5,000 iterations, the first 40 discounted"
+    ));
+    assert!(run.stdout.contains("\n       10,000  "), "a row at 10,000");
+    assert!(value(&run, "Done").starts_with("20,000 iterations in "));
+}
+
+#[test]
+fn solve_preflop_without_bucket_files_says_how_to_build_them() {
+    let empty = scratch("solve-preflop-no-buckets");
+    let message = solver(&["solve-preflop", "--config", "hu", "--buckets", arg(&empty)]).failed(1);
+    assert!(
+        message.contains("build it with `solver build-buckets --street flop --out"),
+        "{message}"
+    );
+}
+
+/// The iterations of the newest checkpoint in `dir`, or 0.
+fn newest_checkpoint(dir: &std::path::Path) -> u64 {
+    pk_preflop::checkpoint::list(dir)
+        .unwrap()
+        .first()
+        .map_or(0, |(iterations, _)| *iterations)
+}
+
+/// The average strategy at the heads-up root of the solve whose newest checkpoint is in `dir`,
+/// or of `solver` itself, weighted by combos: the L1 distance between two such tables.
+fn root_distance(a: &pk_preflop::Solver, b: &pk_preflop::Solver) -> f64 {
+    use pk_core::{HandClass, NUM_CLASSES};
+    let pk_preflop::Node::Decision(root) = a.game().node(pk_preflop::Game::ROOT) else {
+        panic!("the root is a decision");
+    };
+    let k = root.actions as usize;
+    let (mut x, mut y) = (vec![0.0; k], vec![0.0; k]);
+    let mut distance = 0.0;
+    for class in 0..NUM_CLASSES {
+        a.average_strategy(&root, class, &mut x);
+        b.average_strategy(&root, class, &mut y);
+        let combos = HandClass::from_index(class).num_combos() as f64;
+        distance += combos * x.iter().zip(&y).map(|(p, q)| (p - q).abs()).sum::<f64>();
+    }
+    distance / 1326.0
+}
+
+#[test]
+#[ignore = "slow"]
+fn a_multithreaded_solve_killed_without_warning_resumes_from_its_last_checkpoint() {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let dir = scratch("killed");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_solver"))
+        .args([
+            "solve-preflop",
+            "--config",
+            "hu",
+            "--categories",
+            "--iterations",
+            "200000000",
+            "--threads",
+            "8",
+            "--checkpoint-every",
+            "2000000",
+            "--checkpoint-dir",
+            arg(&dir),
+        ])
+        .current_dir(common::root())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    // Kill it with no warning once a checkpoint at 6 million or more is written: on Windows
+    // TerminateProcess, on Unix SIGKILL. It may be writing the next one at that moment.
+    let deadline = Instant::now() + Duration::from_secs(600);
+    while newest_checkpoint(&dir) < 6_000_000 {
+        assert!(
+            Instant::now() < deadline,
+            "no checkpoint within ten minutes"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let killed = newest_checkpoint(&dir);
+    println!("killed after the checkpoint at {killed} iterations");
+
+    let total = killed + 4_000_000;
+    let run = solver(&[
+        "solve-preflop",
+        "--config",
+        "hu",
+        "--categories",
+        "--iterations",
+        &total.to_string(),
+        "--threads",
+        "8",
+        "--checkpoint-every",
+        "2000000",
+        "--checkpoint-dir",
+        arg(&dir),
+        "--resume",
+    ])
+    .succeeded();
+    assert!(
+        value(&run, "Resumed").contains(&format!(" at {} iterations", thousands(killed))),
+        "{}",
+        value(&run, "Resumed")
+    );
+    assert!(value(&run, "Done").starts_with(&format!("{} iterations in ", thousands(total))));
+    assert_eq!(newest_checkpoint(&dir), total);
+
+    // It keeps converging: the strategy moves less between the checkpoints after the resume
+    // than between those before the kill (DECISIONS P110).
+    let strategy = |iterations: u64| {
+        pk_preflop::StrategyFile::load(&dir.join(pk_preflop::StrategyFile::file_name(iterations)))
+            .unwrap()
+    };
+    let before = pk_preflop::distance(&strategy(2_000_000), &strategy(4_000_000))
+        .unwrap()
+        .mean;
+    let after = pk_preflop::distance(&strategy(total - 2_000_000), &strategy(total))
+        .unwrap()
+        .mean;
+    println!(
+        "the strategy moved {before:.4} from 2 to 4 million, {after:.4} in the last 2 million"
+    );
+    assert!(after < before, "{after} against {before}");
+
+    // The resumed solve's average strategy is the solve's: next to an unbroken run of as many
+    // iterations on as many threads, it is no further than two unbroken runs are from each
+    // other, which threads make unequal. At 10 million iterations on hand categories the root
+    // is far from settled, about 0.3 to 0.4 apart in combo-weighted L1 from run to run.
+    let config = pk_game::GameConfig::load(common::root().join("configs/hu.toml")).unwrap();
+    let game =
+        pk_preflop::Game::new(&config, [9, 9, 9], pk_preflop::Game::DEFAULT_MAX_MEMORY).unwrap();
+    let params = pk_preflop::SolveParams::default();
+    let abstraction = pk_preflop::HandCategories;
+    let mut resumed = pk_preflop::Solver::new(&game, &abstraction, params).unwrap();
+    pk_preflop::checkpoint::resume(&mut resumed, &dir)
+        .unwrap()
+        .unwrap();
+    assert_eq!(resumed.iterations(), total);
+    let mut unbroken = pk_preflop::Solver::new(&game, &abstraction, params).unwrap();
+    unbroken.run(total, 8);
+    let mut again = pk_preflop::Solver::new(&game, &abstraction, params).unwrap();
+    again.run(total, 8);
+    let killed_distance = root_distance(&resumed, &unbroken);
+    let thread_distance = root_distance(&again, &unbroken);
+    println!(
+        "the root's average strategy: {killed_distance:.4} from an unbroken run's, which is \
+         {thread_distance:.4} from another's"
+    );
+    assert!(
+        killed_distance < 2.0 * thread_distance + 0.01,
+        "{killed_distance} against {thread_distance}"
+    );
+}
+
+fn thousands(count: u64) -> String {
+    let digits = count.to_string();
+    let mut text = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
+}
+
+#[test]
+fn inspect_and_compare_read_the_strategy_files_a_solve_writes() {
+    let dir = scratch("strategy-files");
+    solver(&[
+        "solve-preflop",
+        "--config",
+        "hu",
+        "--categories",
+        "--iterations",
+        "40000",
+        "--threads",
+        "1",
+        "--report-every",
+        "20000",
+        "--checkpoint-every",
+        "20000",
+        "--checkpoint-dir",
+        arg(&dir),
+    ])
+    .succeeded();
+    let first = dir.join("strategy-000000020000.json");
+    let last = dir.join("strategy-000000040000.json");
+    assert!(first.exists() && last.exists());
+
+    let run = solver(&["inspect-preflop", arg(&last), "--node", "BTN r2.5"]).succeeded();
+    assert!(value(&run, "Strategy").starts_with("HU, 40,000 iterations, seed 1, from "));
+    assert_eq!(value(&run, "Node"), "`BTN r2.5`: BB to act");
+    assert!(value(&run, "Range").starts_with("1326.0 of the 1,326 combos reach it"));
+    assert!(value(&run, "Actions").starts_with("f "));
+    assert!(
+        run.stdout.contains(
+            "
+r4, to 10bb: "
+        ),
+        "the 3-bet's grid"
+    );
+    let run = solver(&[
+        "inspect-preflop",
+        arg(&last),
+        "--node",
+        "BTN r2.5",
+        "--against",
+        "reference/ranges/a/BTN_vs_BB_SRP.toml",
+        "--side",
+        "oop",
+        "--action",
+        "c",
+    ])
+    .succeeded();
+    assert!(value(&run, "Against").starts_with("the oop range, BB, of "));
+    assert!(
+        run.stdout
+            .contains("`c` here less the file's range, each class's points")
+    );
+    let message = solver(&["inspect-preflop", arg(&last), "--node", "BTN r9"]).failed(1);
+    assert!(
+        message.contains("the actions there are `f`, `c`, `r2.5`"),
+        "{message}"
+    );
+
+    let run = solver(&["compare-preflop", arg(&first), arg(&last)]).succeeded();
+    assert!(value(&run, "Distance").contains("the mean L1 distance over 10 decisions"));
+    let same = solver(&["compare-preflop", arg(&last), arg(&last)]).succeeded();
+    assert!(value(&same, "Distance").starts_with("0.0000,"));
+}
+
+#[test]
+fn a_slow_run_writes_its_timed_checkpoints_on_time() {
+    // No row and no counted checkpoint falls inside the run, so every checkpoint before the
+    // last is the timer's: one every 0.3 s of a run of a few seconds.
+    let dir = scratch("timed-checkpoints");
+    let run = solver(&[
+        "solve-preflop",
+        "--config",
+        "hu",
+        "--categories",
+        "--iterations",
+        "200000",
+        "--threads",
+        "1",
+        "--report-every",
+        "1000000000",
+        "--checkpoint-minutes",
+        "0.005",
+        "--checkpoint-dir",
+        arg(&dir),
+    ])
+    .succeeded();
+    let written = run.stdout.matches("  checkpoint ").count();
+    assert!(written >= 3, "{written} checkpoints");
+    // Each timed checkpoint stands at the iteration the timer stopped the solver at, and each
+    // left its strategy file.
+    let strategies = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter(|entry| {
+            let name = entry.as_ref().unwrap().file_name();
+            name.to_string_lossy().starts_with("strategy-")
+        })
+        .count();
+    assert_eq!(strategies, written);
+}
