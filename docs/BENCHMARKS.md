@@ -746,7 +746,7 @@ cargo test -p pk-game --lib preflop::tests::node_counts_for_every_config
 | C | 99,604 | 205,285 | 6,086 | 62,172 | 6,676 | 11,327 | 10,713 | 6,126 | 2,128 | 418 | 36 | 37,424 | 71 ms |
 | D | 99,604 | 205,285 | 6,086 | 15 | 21,567 | 32,379 | 27,006 | 13,636 | 4,200 | 736 | 57 | 99,581 | 70 ms |
 
-The 8-handed trees are large because every player facing a raise may cold-call, so a line can collect callers in any combination before the next raise reopens the action. Most of their lines that see a flop are 3-way or bigger: 78,003 of A's 99,541. The abstracted game hangs a postflop tree under every flop (#60), so these counts, not the preflop tree itself, set the 8-handed memory; M8 measures it ([#58](https://github.com/Ollienel777/poker-solver/issues/58), DECISIONS D27).
+The 8-handed trees are large because every player facing a raise may cold-call, so a line can collect callers in any combination before the next raise reopens the action. Most of their lines that see a flop are 3-way or bigger: 78,003 of A's 99,541. The abstracted game hung a postflop tree of its own under every flop (#60), so these counts, not the preflop tree itself, set the 8-handed memory, until the flops of the same players, pot and stack came to share one (#60 below, DECISIONS D28).
 
 Configs A and B have no all-in, and the same tree node for node, since every size is in big blinds. The cap of three raises ends the betting at the 4-bet, and the largest 4-bet is 2.3 × 14 = 32.2bb, after the SB completes, the BB raises to 3.5bb and the SB 3-bets to 14bb out of position: under the 40% threshold of a 100bb stack, 40bb, and of a 200bb one, 80bb (DECISIONS P97). In D the straddle doubles every size, and only the lines in which both blinds complete, the straddler raises to 9bb over the two of them and a blind 3-bets to 36bb out of position pass its threshold of 79.8bb, 40% of a 199.5bb stack: their 4-bet, 82.8bb, goes all-in, which makes D's 15 all-ins. Config C sees far fewer flops than A: with a 2bb straddle and 4bb of antes, a 4-bet of a 3-bet out of position, 2.3 × 20 = 46bb, passes 40% of a 99.5bb stack and ends as an all-in. C's flops are those of its tree with 4 raises, in which every 5-bet went all-in.
 
@@ -754,19 +754,28 @@ At the 4 raises M7 built (PR [#100](https://github.com/Ollienel777/poker-solver/
 
 ## The abstracted game (#60)
 
-`solver estimate-preflop --config C` with no bucket files, so at the default of 200 buckets on each street: the preflop tree with an abstract postflop tree under each flop (DECISIONS D27, P99), counted without building it, and the memory a solve would need by the sizes of the game's types (P102). Each count takes about a second. The 8-handed rows are of the trees with 3 preflop raises (#59 above), measured on 2026-12-24 for [#102](https://github.com/Ollienel777/poker-solver/issues/102).
+`solver estimate-preflop --config C` with no bucket files, so at the default of 200 buckets on each street: the preflop tree with an abstract postflop tree under each flop (DECISIONS D27, P99), one tree for all the flops of the same players, pot and stack (D28, P111), counted without building it, and the memory a solve would need by the sizes of the game's types (P102). Each count takes about a second. The 8-handed rows are of the trees with 3 preflop raises (#59 above), measured on 2026-12-25 for [#103](https://github.com/Ollienel777/poker-solver/issues/103); postflop decisions count each distinct tree once.
 
 | Config | Flops | Distinct postflop trees | Postflop decisions | Game nodes | Regrets | Strategy sums | Memory |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | HU | 7 | 7 | 1,310 | 3,691 | 652,163 | 4,563 | 2.8 MB |
-| A | 99,541 | 531 | 39,900,826 | 98,130,909 | 16,044,189,781 | 34,670,181 | 68.92 GB |
-| B | 99,541 | 531 | 252,093,662 | 581,190,823 | 101,095,263,381 | 34,670,181 | 431.80 GB |
-| C | 37,424 | 591 | 7,149,732 | 19,770,490 | 2,898,292,365 | 34,693,165 | 12.74 GB |
-| D | 99,581 | 932 | 36,024,520 | 89,572,731 | 14,482,578,765 | 34,693,165 | 62.27 GB |
+| A | 99,541 | 531 | 2,617,406 | 6,249,290 | 1,083,431,381 | 34,670,181 | 4.91 GB |
+| B | 99,541 | 531 | 10,125,778 | 21,730,178 | 4,092,304,181 | 34,670,181 | 17.68 GB |
+| C | 37,424 | 591 | 917,768 | 2,393,983 | 402,261,965 | 34,693,165 | 2.01 GB |
+| D | 99,581 | 932 | 2,914,908 | 6,974,221 | 1,203,461,165 | 34,693,165 | 5.43 GB |
 
-Regrets are 4 bytes each and strategy sums 8, and the regrets are over 90% of every 8-handed game. Heads-up, the game is small enough that the solve is bound by time, not memory. At 8 players it is 1.3 (C) to 43 (B) times the local limit of 10 GB before any compression, so M8 has to shrink it further: D28's other half shares one postflop tree among the preflop lines that reach it ([#103](https://github.com/Ollienel777/poker-solver/issues/103)), and fewer buckets on the turn and river, a smaller abstract tree, cold calls cut from the preflop tree and 16-bit regrets remain. B's game is the largest: its preflop tree is A's, with no all-in before the flop, and its 200bb stacks leave room for more postflop bets.
+Regrets are 4 bytes each and strategy sums 8, and the regrets are 80% (C) to 93% (B) of every 8-handed game. Heads-up, the game is small enough that the solve is bound by time, not memory, and it is the same game as before trees were shared, since no two of its flops share one. A, C and D fit under the local limit of 10 GB; B, at 1.8 times it, does not, for M9 to settle (D28): its preflop tree is A's, with no all-in before the flop, and its 200bb stacks leave room for more postflop bets, nearly four times A's postflop decisions in the same 531 trees. The preflop rows alone, 169 classes for each of about 205,000 actions, an `i32` regret and an `f64` strategy sum each, are 0.42 GB of every 8-handed game. Fewer buckets on the turn and river, a smaller abstract tree, cold calls cut from the preflop tree and 16-bit regrets remain, if B is to be solved locally.
 
-At the 4 preflop raises M7 built, the games needed 186.52 GB (A), 644.23 GB (B), 14.87 GB (C) and 149.87 GB (D), 1.5 to 64 times the limit, with 977, 1,370, 591 and 1,505 distinct postflop trees. The games shrank less than their flops did, because the lines the cap removed have the largest pots, and so the smallest postflop trees: in A it removed 87% of the flops and 62% of the postflop decisions, about 97 decisions a flop against the 401 a flop it kept. A's game is 2.7 times smaller, D's 2.4 times and B's 1.5 times, and C's, whose flops it left alone, 14% smaller.
+With a postflop tree of its own under every flop, measured on 2026-12-24 for [#102](https://github.com/Ollienel777/poker-solver/issues/102) on the same preflop trees, the games were 14 (A), 24 (B), 6.3 (C) and 11.5 (D) times as large:
+
+| Config | Postflop decisions | Game nodes | Regrets | Memory |
+| --- | --- | --- | --- | --- |
+| A | 39,900,826 | 98,130,909 | 16,044,189,781 | 68.92 GB |
+| B | 252,093,662 | 581,190,823 | 101,095,263,381 | 431.80 GB |
+| C | 7,149,732 | 19,770,490 | 2,898,292,365 | 12.74 GB |
+| D | 36,024,520 | 89,572,731 | 14,482,578,765 | 62.27 GB |
+
+At the 4 preflop raises M7 built, also with a tree under every flop, the games needed 186.52 GB (A), 644.23 GB (B), 14.87 GB (C) and 149.87 GB (D), 1.5 to 64 times the limit, with 977, 1,370, 591 and 1,505 distinct postflop trees. The games shrank less than their flops did, because the lines the cap removed have the largest pots, and so the smallest postflop trees: in A it removed 87% of the flops and 62% of the postflop decisions, about 97 decisions a flop against the 401 a flop it kept. A's game is 2.7 times smaller, D's 2.4 times and B's 1.5 times, and C's, whose flops it left alone, 14% smaller.
 
 ## The preflop solver (#61)
 
@@ -826,7 +835,7 @@ Since the review of PR #100, a checkpoint streams its body: writing reads the so
 
 ### Time and memory at 8 players
 
-These runs are of the trees with 4 preflop raises, as M7 built them; since [#102](https://github.com/Ollienel777/poker-solver/issues/102) configs A to D allow 3, and the games are as #59 and #60 above count them, 12.7 GB (C) to 431.8 GB (B).
+These runs are of the trees with 4 preflop raises and a postflop tree under every flop, as M7 built them; since [#102](https://github.com/Ollienel777/poker-solver/issues/102) configs A to D allow 3, since [#103](https://github.com/Ollienel777/poker-solver/issues/103) the flops of the same players, pot and stack share a postflop tree, and the games are as #59 and #60 above count them, 2.01 GB (C) to 17.68 GB (B).
 
 Memory is counted without building the game (#60 above): at 200 buckets a street, 186.5 GB for A, 644.2 GB for B, 14.9 GB for C and 149.9 GB for D, against 2.8 MB heads-up. Only C fits on this machine, and only on the 9 buckets of hand categories, at 3.97 GB resident; it was timed on 16 threads for speed alone, since play in 3+-way pots is checked only in M8 ([#66](https://github.com/Ollienel777/poker-solver/issues/66)):
 

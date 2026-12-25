@@ -1,8 +1,11 @@
+use std::collections::HashSet;
+
 use pk_core::NUM_CLASSES;
 use pk_game::GameConfig;
 
 use super::*;
-use crate::abstraction::HandCategories;
+use crate::abstraction::{FNV_OFFSET, HandCategories, fnv1a};
+use crate::game::tests::{BTN_OPEN, CO_OPEN, at, flop, four_handed};
 
 fn load(name: &str) -> GameConfig {
     let path = format!("{}/../../configs/{name}.toml", env!("CARGO_MANIFEST_DIR"));
@@ -44,6 +47,155 @@ fn the_same_seed_gives_the_same_bits() {
     // Something was learned: regrets moved, and every preflop row was averaged.
     assert!(first.0.iter().any(|&r| r != 0));
     assert!(first.1.iter().all(|&s| s >= 0.0));
+}
+
+#[test]
+fn a_heads_up_solve_is_the_one_before_trees_were_shared_bit_for_bit() {
+    // No two flops of `configs/hu.toml` share a postflop tree, so its game is the one built
+    // with a tree under every flop, and a solve of it is the same bit for bit. The hashes were
+    // recorded at adf81ab, the commit before trees were shared, from the same run.
+    let game = heads_up();
+    let mut solver = Solver::new(&game, &HandCategories, params(7)).unwrap();
+    solver.run(5_000, 1);
+    let regrets = solver
+        .regrets()
+        .iter()
+        .fold(FNV_OFFSET, |hash, r| fnv1a(hash, &r.to_le_bytes()));
+    let sums = solver.strategy_sums().iter().fold(FNV_OFFSET, |hash, s| {
+        fnv1a(hash, &s.to_bits().to_le_bytes())
+    });
+    assert_eq!(
+        (regrets, sums),
+        (0x12ff_b689_7d06_5a24, 0x5769_bb1a_4180_85a2),
+        "{regrets:#018x} {sums:#018x}"
+    );
+}
+
+/// The regret pass of `seat` from the game's node `node`, on the generator of seed 11, with
+/// its regrets added at its end; returns its value.
+fn pass(solver: &Solver, node: u32, seat: usize, deal: &Deal) -> f64 {
+    let mut rng = ChaCha8Rng::seed_from_u64(11);
+    let mut pending = Pending::new();
+    let value = solver.regret_walk(node, seat, None, deal, &mut rng, &mut pending);
+    solver.add_pending(&mut pending);
+    value
+}
+
+#[test]
+fn two_lines_that_share_a_postflop_tree_read_and_write_its_rows() {
+    // The CO's open and the button's, each called by the BB with the SB folded, reach one tree:
+    // the BB is its player 0 on both lines, and player 1 is the CO on one and the button on the
+    // other.
+    let game = Game::new(&four_handed(), [9, 9, 9], Game::DEFAULT_MAX_MEMORY).unwrap();
+    let (co_flop, button_flop) = (at(&game, CO_OPEN), at(&game, BTN_OPEN));
+    let (_, root) = flop(&game, CO_OPEN);
+    assert_eq!(flop(&game, BTN_OPEN).1, root);
+    // A deal, and the same cards with the CO's and the button's hands swapped, so that player 1
+    // holds the same hand on both lines, and so does the BB.
+    let mut rng = ChaCha8Rng::seed_from_u64(3);
+    let deal = Deal::draw(&mut rng, 4, Some(&HandCategories));
+    let mut swapped = deal;
+    swapped.classes.swap(2, 3);
+    swapped.buckets.swap(2, 3);
+    swapped.ranks.swap(2, 3);
+    let fresh = || Solver::new(&game, &HandCategories, params(1)).unwrap();
+
+    // From fresh rows, the CO's pass on its line and the button's on its own write the same
+    // regrets to the same entries: the rows are the tree's, whichever seat plays them, and the
+    // payoffs of the players still in are the same on both lines.
+    let (co, button) = (fresh(), fresh());
+    let value = pass(&co, co_flop, 2, &deal);
+    assert_eq!(pass(&button, button_flop, 3, &swapped), value);
+    assert_eq!(co.regrets(), button.regrets());
+    // Those are the rows of the bucket player 1 holds, at player 1's decisions in the tree.
+    let mut rows = HashSet::new();
+    let mut stack = vec![root];
+    while let Some(index) = stack.pop() {
+        match game.node(index) {
+            Node::Decision(decision) => {
+                if decision.actor == 1 {
+                    let k = decision.actions as usize;
+                    let first = decision.regrets as usize + deal.row(&decision, 2) * k;
+                    rows.extend(first..first + k);
+                }
+                stack.extend(game.children(&decision));
+            }
+            Node::Chance { child } => stack.push(child),
+            _ => {}
+        }
+    }
+    let written: HashSet<usize> = (co.regrets().iter().enumerate())
+        .filter(|&(_, &regret)| regret != 0)
+        .map(|(entry, _)| entry)
+        .collect();
+    assert!(!written.is_empty());
+    assert!(written.is_subset(&rows), "{written:?}");
+
+    // Each line reads what the other wrote: the button's pass after the CO's is the CO's made
+    // twice, and its value is not the first pass's, since it played what that one wrote.
+    let (both, twice) = (fresh(), fresh());
+    pass(&both, co_flop, 2, &deal);
+    let second = pass(&both, button_flop, 3, &swapped);
+    pass(&twice, co_flop, 2, &deal);
+    assert_eq!(pass(&twice, co_flop, 2, &deal), second);
+    assert_eq!(both.regrets(), twice.regrets());
+    assert_ne!(second, value);
+
+    // Within one pass that reaches the tree by both lines, the rows are played at the strategy
+    // they had when the pass began on both, and take the sum of both lines' regrets: here twice
+    // the first's. Added as each line found them, the second would have played the first's,
+    // which is `both`.
+    let one_pass = fresh();
+    let mut pending = Pending::new();
+    for (node, seat, deal) in [(co_flop, 2, &deal), (button_flop, 3, &swapped)] {
+        let mut rng = ChaCha8Rng::seed_from_u64(11);
+        let found = one_pass.regret_walk(node, seat, None, deal, &mut rng, &mut pending);
+        assert_eq!(found, value);
+    }
+    one_pass.add_pending(&mut pending);
+    let doubled: Vec<i32> = co.regrets().iter().map(|r| 2 * r).collect();
+    assert_eq!(one_pass.regrets(), doubled);
+    assert_ne!(one_pass.regrets(), both.regrets());
+}
+
+#[test]
+fn one_pass_can_reach_a_shared_row_by_two_lines() {
+    // Why a pass sets its regrets aside (DECISIONS P112). At 5 players, the CO that calls the
+    // HJ's open, then calls the button's 3-bet in position, reaches the flop the CO reaches by
+    // 3-betting itself and being called by the button and the HJ: 7.5bb from each of the three,
+    // the blinds' 1.5bb dead. One regret pass of the CO explores both its call and its 3-bet, so
+    // it can reach the shared tree's rows of player 1, the CO on both lines, twice.
+    let path = format!("{}/../../configs/a.toml", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(&path).unwrap();
+    let config = GameConfig::from_toml(&text.replacen("players = 8", "players = 5", 1)).unwrap();
+    let game = Game::new(&config, [1, 1, 1], Game::DEFAULT_MAX_MEMORY).unwrap();
+    let called = flop(&game, "HJ r2.5, CO c, BTN r3, SB f, BB f, HJ c, CO c");
+    let raised = flop(&game, "HJ r2.5, CO r3, BTN c, SB f, BB f, HJ c");
+    assert_eq!(called.1, raised.1);
+    for (line, _) in [called, raised] {
+        let line = game.line(line);
+        assert_eq!(&line.seats[..3], &[2, 3, 4]);
+        assert_eq!(&line.put_in[..5], &[50, 100, 750, 750, 750]);
+    }
+}
+
+#[test]
+fn a_multiway_game_with_shared_trees_solves_to_the_same_bits_every_time() {
+    let game = Game::new(&four_handed(), [9, 9, 9], Game::DEFAULT_MAX_MEMORY).unwrap();
+    let run = |pieces: &[u64]| {
+        let mut solver = Solver::new(&game, &HandCategories, params(2)).unwrap();
+        for &piece in pieces {
+            solver.run(piece, 1);
+        }
+        (solver.regrets(), solver.strategy_sums())
+    };
+    let whole = run(&[1_000]);
+    assert_eq!(whole, run(&[1_000]));
+    assert_eq!(whole, run(&[250, 50, 700]));
+    assert!(whole.0.iter().any(|&r| r != 0));
+    let mut threaded = Solver::new(&game, &HandCategories, params(2)).unwrap();
+    threaded.run(1_000, 4);
+    assert_eq!(threaded.iterations(), 1_000);
 }
 
 #[test]

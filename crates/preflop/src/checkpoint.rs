@@ -58,7 +58,7 @@ use std::time::Duration;
 
 use thiserror::Error;
 
-use pk_game::{ForcedBetKind, GameConfig, StreetSizing};
+use pk_game::{AbstractOutcome, ForcedBetKind, GameConfig, StreetSizing};
 
 use crate::abstraction::{FNV_OFFSET, fnv1a};
 use crate::game::{Game, Node, Round, TerminalKind};
@@ -224,7 +224,9 @@ pub fn config_hash(config: &GameConfig) -> u64 {
     hash
 }
 
-/// A hash of the game's nodes, children and terminals, with the rows they own.
+/// A hash of the game's nodes, children, terminals and lines, with the rows they own: of its
+/// layout with each postflop tree once, shared by the lines that reach it (DECISIONS D28,
+/// P111), so that a checkpoint of a game laid out otherwise is refused as another game's.
 pub fn game_hash(game: &Game) -> u64 {
     let mut hash = FNV_OFFSET;
     let mut word = |value: u64| hash = fnv1a(hash, &value.to_le_bytes());
@@ -259,6 +261,30 @@ pub fn game_hash(game: &Game) -> u64 {
                     TerminalKind::Showdown => 255,
                 });
                 word(u64::from(terminal.raked));
+                word(u64::from(terminal.in_hand));
+                for &chips in &terminal.put_in {
+                    word(u64::from(chips));
+                }
+            }
+            Node::Flop { line, child } => {
+                let line = game.line(*line);
+                word(6);
+                word(u64::from(*child));
+                word(u64::from(line.players));
+                for &seat in &line.seats {
+                    word(u64::from(seat));
+                }
+                for &chips in &line.put_in {
+                    word(u64::from(chips));
+                }
+            }
+            Node::PostflopTerminal { index } => {
+                let terminal = game.postflop_terminal(*index);
+                word(7);
+                word(match terminal.outcome {
+                    AbstractOutcome::Fold { winner } => u64::from(winner),
+                    AbstractOutcome::Showdown => 255,
+                });
                 word(u64::from(terminal.in_hand));
                 for &chips in &terminal.put_in {
                     word(u64::from(chips));

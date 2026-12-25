@@ -1,6 +1,7 @@
 //! `solver estimate-preflop`: prints the size of a config's abstracted game, the preflop tree
-//! with a postflop tree under each flop, and the memory a preflop solve of it would need, item by
-//! item, and whether `solve-preflop` would refuse it, without building the game.
+//! with a postflop tree under each flop, one for all the flops of the same players, pot and
+//! stack, and the memory a preflop solve of it would need, item by item, and whether
+//! `solve-preflop` would refuse it, without building the game.
 //!
 //! As `solver estimate` does for a postflop spot, a refusal is the answer the command was asked
 //! for, not an error: it prints it and exits with 0.
@@ -93,8 +94,9 @@ pub fn run(args: &Args) -> Result<()> {
     field(
         "Postflop",
         format!(
-            "{} distinct trees under the flops; {}",
+            "{} distinct trees, shared by the {} flops; {}",
             thousands(size.trees as u64),
+            thousands(size.lines),
             list(&streets)
         ),
     );

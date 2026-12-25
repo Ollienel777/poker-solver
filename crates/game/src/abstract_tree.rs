@@ -1,9 +1,10 @@
 //! The small postflop tree inside the preflop solve, for any number of players.
 //!
 //! An [`AbstractTree`] holds every betting line from the flop to the end of the hand for the
-//! players who see a flop in the abstracted game. The preflop solver hangs one under each line
-//! of its preflop tree that ends at a flop, so a pot of any size, from heads-up to eight-way, is
-//! played on it (DECISIONS D27).
+//! players who see a flop in the abstracted game. The preflop solver leads each line of its
+//! preflop tree that ends at a flop into one, shared by every line that reaches the flop with
+//! the same players, pot and stack (DECISIONS D28), so a pot of any size, from heads-up to
+//! eight-way, is played on it (D27).
 //!
 //! # Inputs
 //!
@@ -44,8 +45,8 @@
 //!
 //! # Counting without building
 //!
-//! At 8 players the preflop tree ends at hundreds of thousands of flops, too many trees to
-//! build to learn their size. [`AbstractTree::count`] counts a tree's nodes without making them:
+//! At 8 players the preflop tree's flops need hundreds of distinct trees, too many to build
+//! just to learn their size. [`AbstractTree::count`] counts a tree's nodes without making them:
 //! below a chance node, the tree depends only on the street it deals, the number of players
 //! still in, what each of them has put in (the same for all) and the pot, so each such subtree
 //! is counted once and its counts reused.
