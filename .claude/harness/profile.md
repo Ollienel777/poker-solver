@@ -34,6 +34,8 @@ Correct strategies, then reproducibility, then speed. A defect in the game's rul
 
 `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`, the three steps CI runs. The fast suite takes about 5 minutes on the dev machine; the test profile is optimized (`opt-level = 3`) with debug assertions on. Slow tests are `#[ignore = "slow"]` and run with `cargo test --release -- --ignored`: CI never runs them, so a ticket that changes what a slow test covers runs that test locally and quotes its result in the PR. No services. The toolchain is pinned in `rust-toolchain.toml`.
 
+**Each worktree's gate tests that worktree's code.** Every worktree is its own Cargo workspace: cargo reads the `Cargo.toml` at the worktree's root, resolves every `pk-*` crate by a relative path inside it, and builds into that worktree's own `target/`. Nothing shares a build: the repo has no `.cargo/config.toml`, no cargo config above it sets `target-dir`, and `CARGO_TARGET_DIR` is set in neither the session, the user nor the machine environment (checked on 2026-12-25). Never set `CARGO_TARGET_DIR` for a gate run. Each worktree's first build compiles the dependencies afresh, a few minutes.
+
 ## Traps
 
 - **Windows MSVC.** The dev machine is Windows 11 with the MSVC host toolchain. The GNU host fails with a `dlltool` error on proptest and criterion.
