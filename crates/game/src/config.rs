@@ -540,13 +540,36 @@ mod tests {
             CONFIG_C.contains(from),
             "test setup: {from:?} is not in c.toml"
         );
-        match GameConfig::from_toml(&CONFIG_C.replacen(from, to, 1)) {
+        rejected(&CONFIG_C.replacen(from, to, 1), to)
+    }
+
+    /// The field the loader rejects in `text`, config C with `change` made.
+    fn rejected(text: &str, change: &str) -> String {
+        match GameConfig::from_toml(text) {
             Err(ConfigError::Invalid { field, reason }) => {
                 println!("`{field}` {reason}");
                 field
             }
-            other => panic!("expected an invalid-config error for {to:?}, got {other:?}"),
+            other => panic!("expected an invalid-config error for {change:?}, got {other:?}"),
         }
+    }
+
+    /// Config C with the first `from` in its table `[table]` replaced by `to`, for a line that
+    /// more than one table has, such as `max_raises = 3`.
+    fn in_table(table: &str, from: &str, to: &str) -> String {
+        let header = format!("\n[{table}]");
+        let start = CONFIG_C
+            .find(&header)
+            .unwrap_or_else(|| panic!("test setup: there is no [{table}] in c.toml"))
+            + header.len();
+        let end = CONFIG_C[start..]
+            .find("\n[")
+            .map_or(CONFIG_C.len(), |next| start + next);
+        let at = start
+            + CONFIG_C[start..end]
+                .find(from)
+                .unwrap_or_else(|| panic!("test setup: {from:?} is not in c.toml's [{table}]"));
+        format!("{}{to}{}", &CONFIG_C[..at], &CONFIG_C[at + from.len()..])
     }
 
     #[test]
@@ -568,6 +591,8 @@ mod tests {
             assert_eq!(config.preflop.open, 2.5);
             assert_eq!(config.preflop.limps, Limps::Blinds);
             assert_eq!(config.preflop.iso_per_limper, 1.0);
+            // The open, the 3-bet and the 4-bet (DECISIONS D28).
+            assert_eq!(config.preflop.max_raises, 3, "config {name}");
             assert_eq!(config.postflop.river.bets, [0.33, 0.75]);
             assert!(config.postflop.river.allin && !config.postflop.flop.allin);
             assert_eq!(config.postflop.max_raises, 3);
@@ -587,6 +612,8 @@ mod tests {
         assert_eq!(config.blind(Position::Bb), 100);
         assert_eq!(config.rake.percent, 0.0);
         assert_eq!(config.preflop.limps, Limps::Blinds);
+        // One raise more than configs A to D, as the M7 gate's runs had (DECISIONS D28).
+        assert_eq!(config.preflop.max_raises, 4);
     }
 
     #[test]
@@ -824,7 +851,10 @@ mod tests {
             "preflop.allin_threshold"
         );
         assert_eq!(
-            rejected_field("max_raises = 4", "max_raises = 0"),
+            rejected(
+                &in_table("preflop", "max_raises = 3", "max_raises = 0"),
+                "max_raises = 0"
+            ),
             "preflop.max_raises"
         );
         assert_eq!(
@@ -856,8 +886,7 @@ mod tests {
 
     #[test]
     fn the_postflop_raise_cap_may_be_zero_but_not_negative() {
-        let no_raises = CONFIG_C.replacen("max_raises = 3", "max_raises = 0", 1);
-        assert_ne!(no_raises, CONFIG_C);
+        let no_raises = in_table("postflop", "max_raises = 3", "max_raises = 0");
         assert_eq!(
             GameConfig::from_toml(&no_raises)
                 .unwrap()
@@ -866,7 +895,7 @@ mod tests {
             0
         );
 
-        let negative = CONFIG_C.replacen("max_raises = 3", "max_raises = -1", 1);
+        let negative = in_table("postflop", "max_raises = 3", "max_raises = -1");
         match GameConfig::from_toml(&negative) {
             Err(ConfigError::Toml(error)) => {
                 let message = error.to_string();
@@ -880,8 +909,7 @@ mod tests {
     #[test]
     fn the_postflop_rules_are_required() {
         for line in ["max_raises = 3", "allin_threshold = 0.67"] {
-            let missing = CONFIG_C.replacen(line, "", 1);
-            assert_ne!(missing, CONFIG_C);
+            let missing = in_table("postflop", line, "");
             assert!(matches!(
                 GameConfig::from_toml(&missing),
                 Err(ConfigError::Toml(_))
