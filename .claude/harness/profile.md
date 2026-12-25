@@ -19,7 +19,7 @@ gate: cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D wa
 branch: type/NUM-slug
 ticket line: Closes #NUM
 status: issue
-min version: 0.15.0
+min version: 0.14.2         # the installed plugin; it reads every key here
 ```
 
 ## The product
