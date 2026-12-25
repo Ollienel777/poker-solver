@@ -199,13 +199,23 @@ fn a_multithreaded_solve_killed_without_warning_resumes_from_its_last_checkpoint
         .unwrap();
     // Kill it with no warning once a checkpoint at 6 million or more is written: on Windows
     // TerminateProcess, on Unix SIGKILL. It may be writing the next one at that moment.
+    // The strategy file at 4 million is pruned once two later checkpoints are written
+    // (DECISIONS P110), so a copy is kept for the comparison below.
+    let four = pk_preflop::StrategyFile::file_name(4_000_000);
+    let kept_four = scratch("killed-strategy").join(&four);
     let deadline = Instant::now() + Duration::from_secs(600);
     while newest_checkpoint(&dir) < 6_000_000 {
         assert!(
             Instant::now() < deadline,
             "no checkpoint within ten minutes"
         );
+        if !kept_four.exists() && dir.join(&four).exists() {
+            std::fs::copy(dir.join(&four), &kept_four).unwrap();
+        }
         std::thread::sleep(Duration::from_millis(50));
+    }
+    if !kept_four.exists() {
+        std::fs::copy(dir.join(&four), &kept_four).unwrap();
     }
     child.kill().unwrap();
     child.wait().unwrap();
@@ -243,9 +253,12 @@ fn a_multithreaded_solve_killed_without_warning_resumes_from_its_last_checkpoint
         pk_preflop::StrategyFile::load(&dir.join(pk_preflop::StrategyFile::file_name(iterations)))
             .unwrap()
     };
-    let before = pk_preflop::distance(&strategy(2_000_000), &strategy(4_000_000))
-        .unwrap()
-        .mean;
+    let before = pk_preflop::distance(
+        &strategy(2_000_000),
+        &pk_preflop::StrategyFile::load(&kept_four).unwrap(),
+    )
+    .unwrap()
+    .mean;
     let after = pk_preflop::distance(&strategy(total - 2_000_000), &strategy(total))
         .unwrap()
         .mean;
@@ -316,8 +329,8 @@ fn inspect_and_compare_read_the_strategy_files_a_solve_writes() {
         arg(&dir),
     ])
     .succeeded();
-    let first = dir.join("strategy-000000020000.json");
-    let last = dir.join("strategy-000000040000.json");
+    let first = dir.join("strategy-000000020000.json.zst");
+    let last = dir.join("strategy-000000040000.json.zst");
     assert!(first.exists() && last.exists());
 
     let run = solver(&["inspect-preflop", arg(&last), "--node", "BTN r2.5"]).succeeded();
@@ -360,6 +373,38 @@ r4, to 10bb: "
     assert!(value(&run, "Distance").contains("the mean L1 distance over 10 decisions"));
     let same = solver(&["compare-preflop", arg(&last), arg(&last)]).succeeded();
     assert!(value(&same, "Distance").starts_with("0.0000,"));
+
+    // A plain JSON file, as solves wrote them before they were compressed, reads the same: the
+    // same distance, and the same comparison with a range file.
+    let plain = dir.join("strategy-000000020000.json");
+    let strategy = pk_preflop::StrategyFile::load(&first).unwrap();
+    std::fs::write(&plain, serde_json::to_string(&strategy).unwrap()).unwrap();
+    let from_plain = solver(&["compare-preflop", arg(&plain), arg(&last)]).succeeded();
+    assert_eq!(value(&from_plain, "Distance"), value(&run, "Distance"));
+    let against = |file: &std::path::Path| {
+        let run = solver(&[
+            "inspect-preflop",
+            arg(file),
+            "--node",
+            "BTN r2.5",
+            "--against",
+            "reference/ranges/a/BTN_vs_BB_SRP.toml",
+            "--side",
+            "oop",
+            "--action",
+            "c",
+        ])
+        .succeeded();
+        run.stdout
+            .split_once("Strategy")
+            .unwrap()
+            .1
+            .lines()
+            .skip(1)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert_eq!(against(&plain), against(&first));
 }
 
 #[test]
@@ -387,13 +432,25 @@ fn a_slow_run_writes_its_timed_checkpoints_on_time() {
     let written = run.stdout.matches("  checkpoint ").count();
     assert!(written >= 3, "{written} checkpoints");
     // Each timed checkpoint stands at the iteration the timer stopped the solver at, and each
-    // left its strategy file.
-    let strategies = std::fs::read_dir(&dir)
+    // wrote its strategy file; those kept are the ones beside the last two checkpoints and the
+    // first of each decade of iterations (DECISIONS P110).
+    let iterations: Vec<u64> = run
+        .stdout
+        .lines()
+        .filter_map(|line| line.split_once("checkpoint-")?.1.split_once(".pkc"))
+        .map(|(digits, _)| digits.parse().unwrap())
+        .collect();
+    assert_eq!(iterations.len(), written);
+    let kept = pk_preflop::export::kept(&iterations, &iterations[iterations.len() - 2..]);
+    let mut strategies: Vec<String> = std::fs::read_dir(&dir)
         .unwrap()
-        .filter(|entry| {
-            let name = entry.as_ref().unwrap().file_name();
-            name.to_string_lossy().starts_with("strategy-")
-        })
-        .count();
-    assert_eq!(strategies, written);
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("strategy-"))
+        .collect();
+    strategies.sort();
+    let expected: Vec<String> = kept
+        .iter()
+        .map(|&i| pk_preflop::StrategyFile::file_name(i))
+        .collect();
+    assert_eq!(strategies, expected);
 }

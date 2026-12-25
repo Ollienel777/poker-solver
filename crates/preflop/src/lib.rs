@@ -15,7 +15,7 @@ pub mod solve;
 
 pub use abstraction::{AbstractionError, BucketFiles, CardAbstraction, HandCategories};
 pub use checkpoint::{CheckpointError, Resumed};
-pub use export::{Distance, StrategyError, StrategyFile, distance};
+pub use export::{Change, Distance, StrategyError, StrategyFile, change_since, distance};
 pub use game::{
     Decision, Game, GameError, GameMemory, GameSize, Line, MAX_SEATS, NO_STRATEGY, Node,
     PostflopTerminal, Round, Terminal, TerminalKind,

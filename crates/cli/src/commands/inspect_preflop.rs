@@ -25,7 +25,8 @@ pub enum Side {
 /// The options of `solver inspect-preflop`.
 #[derive(Debug, ClapArgs)]
 pub struct Args {
-    /// A strategy file that solve-preflop wrote, `strategy-<iterations>.json`
+    /// A strategy file that solve-preflop wrote, `strategy-<iterations>.json.zst`, or a plain
+    /// `.json` one
     #[arg(value_name = "FILE")]
     pub file: PathBuf,
 
