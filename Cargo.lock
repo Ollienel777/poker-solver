@@ -669,6 +669,7 @@ dependencies = [
 name = "pk-preflop"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "pk-abstraction",
  "pk-cfr",
  "pk-core",

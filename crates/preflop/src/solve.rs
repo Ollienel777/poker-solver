@@ -145,8 +145,12 @@ pub enum SolveError {
 }
 
 /// Every card of one hand, and what each seat knows and holds.
+///
+/// Public, and hidden from the docs, only so that `benches/iteration.rs` can time
+/// [`Deal::draw`]; its fields stay private, and nothing outside the crate should use it.
+#[doc(hidden)]
 #[derive(Debug, Clone, Copy)]
-struct Deal {
+pub struct Deal {
     /// Each seat's hand class, its row before the flop.
     classes: [u16; MAX_SEATS],
     /// Each seat's bucket on the flop, the turn and the river.
@@ -163,7 +167,12 @@ fn uniform(rng: &mut ChaCha8Rng, n: usize) -> usize {
 impl Deal {
     /// Deals a hand to each of `seats` seats and a board. Without an abstraction, only the
     /// classes are filled in, which is all a strategy pass reads.
-    fn draw(rng: &mut ChaCha8Rng, seats: usize, abstraction: Option<&dyn CardAbstraction>) -> Deal {
+    #[doc(hidden)]
+    pub fn draw(
+        rng: &mut ChaCha8Rng,
+        seats: usize,
+        abstraction: Option<&dyn CardAbstraction>,
+    ) -> Deal {
         let mut deck: [u8; NUM_CARDS] = std::array::from_fn(|i| i as u8);
         let cards = 2 * seats + 5;
         for i in 0..cards {

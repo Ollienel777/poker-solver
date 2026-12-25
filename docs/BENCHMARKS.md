@@ -8,9 +8,10 @@ What the postflop solver's hot paths cost, where an iteration spends its time, a
 cargo bench -p pk-postflop                           # everything, about 10 minutes
 cargo bench -p pk-postflop --bench solve -- turn_srp # one spot
 cargo bench -p pk-postflop --bench terminal          # the sweeps alone
+cargo bench -p pk-preflop                            # a preflop iteration and its deal, about 3 minutes
 ```
 
-Criterion keeps its reports in `target/criterion`, and a later run prints its change against the last one on the same machine.
+The preflop benchmarks are described in [their own section](#a-preflop-iteration-111). Criterion keeps its reports in `target/criterion`, and a later run prints its change against the last one on the same machine.
 
 ## The spots
 
@@ -811,6 +812,30 @@ The push-or-fold test (DECISIONS P108), `cargo test --release -p pk-preflop --te
 | 100 million | 58 s | 0.0085 chips, 0.085 mbb a hand |
 
 At 100 million iterations the button moves in with 57.9% of hands and the big blind calls with 37.4%, close to the 58% and 37% usually quoted for heads-up push-or-fold at 10bb. The test itself now runs 500 iterations of tabular CFR and 30 million of the solver: 81 s on 2026-12-02, the solver 0.025 chips (0.25 mbb) a hand from the equilibrium, the button moving in with 58.1% and the big blind calling 37.7%.
+
+## A preflop iteration (#111)
+
+`crates/preflop/benches/iteration.rs` times one iteration of the preflop solver on one thread, every seat's strategy pass and regret pass, as `Solver::run` runs it, from a solver 5,000 iterations in with no discounting; and `Deal::draw`, the deal each pass starts from. The games are heads-up on `configs/hu.toml` and 3-handed on config A at 3 seats (SB, BB and BTN, 100bb, its rake), each on hand categories, which need no files, and on M6's bucket files when `buckets/` holds them; without them the bucket-file benchmarks are skipped with a printed note. The deal is timed at 2, 3 and 8 seats in four ways: with no abstraction, as a strategy pass deals; with an abstraction that puts every hand in bucket 0, so that the deal adds each seat's hand rank and looks nothing up ("ranks only"); with hand categories; and with the bucket files, as a regret pass deals on a real solve.
+
+```bash
+cargo bench -p pk-preflop --bench iteration
+cargo bench -p pk-preflop --bench iteration -- deal
+```
+
+**Not the dev machine.** These numbers were measured on 2026-12-25 in a Linux cloud VM: an Intel Xeon at 2.30 GHz, 4 cores with one thread each, 15.7 GB of RAM, Linux 6.18, Rust 1.101.0, the bench profile (the release profile: fat LTO, one codegen unit). They are not comparable with the rest of this file, measured on the 7730U laptop. The solver's code is that of `main` at `8ab16c4`, with `Deal` and `Deal::draw` made `#[doc(hidden)] pub` for the bench and nothing else changed. The bucket files were built in the same VM with `solver build-buckets` and M6's defaults, to M6's three hashes (river `6787e8d687caf6f1` in 8.2 s, flop `aeaa2ce5f0cdaa3f` in 1m 34s, turn `9bce939f311ec53b` in 10m 17s, on 4 threads). The VM moves between runs as the laptop does, by up to a third on a deal in the table below, so the whole bench ran three times back to back: each cell is criterion's estimate in the three runs, lowest first.
+
+| Benchmark | Heads-up | 3-handed | 8 seats |
+| --- | --- | --- | --- |
+| one iteration, hand categories | 4.55, 4.63, 4.68 µs | 7.44, 7.54, 7.73 µs | |
+| one iteration, bucket files | 7.78, 7.95, 8.05 µs | 13.49, 13.84, 14.87 µs | |
+| `Deal::draw`, no abstraction | 104, 104, 127 ns | 112, 113, 148 ns | 157, 171, 178 ns |
+| `Deal::draw`, ranks only | 262, 263, 274 ns | 346, 438, 464 ns | 743, 744, 829 ns |
+| `Deal::draw`, hand categories | 644, 645, 801 ns | 912, 947, 997 ns | 2.23, 2.24, 2.80 µs |
+| `Deal::draw`, bucket files | 1.60, 1.71, 1.77 µs | 2.39, 2.59, 2.72 µs | 6.46, 6.68, 7.46 µs |
+
+An iteration on the bucket files draws one regret-pass deal a seat, so its bucket lookups cost the seats times the difference between the bucket files' deal and ranks only: heads-up 2 × (1.71 − 0.26) = 2.9 µs of a 7.95 µs iteration, **about 36%** (34% by the minima), and 3-handed 3 × (2.59 − 0.44) = 6.5 µs of 13.84 µs, **about 47%** (45% by the minima). The hand ranks, which a showdown needs, add about 0.3 µs heads-up and 0.7 to 1.0 µs 3-handed, 4 to 7%. At 8 seats the lookups come to 8 × (6.68 − 0.74) = 48 µs an iteration, close to the 50 µs the review of PR #100 estimated from the indexer's speed. The share is a subtraction of benchmarks run apart: inside the solve the lookups share the cache with the regrets, which may make them dearer or cheaper than here. Hand categories evaluate each street's cards instead of indexing them and reading a table, which costs less, so they are no guide to a real solve's cost.
+
+So the lookups are worth looking up lazily, as their own ticket. A regret pass looks up every seat's flop, turn and river bucket, while it reads only the buckets of the seats still in on the streets its walk reaches: the traversing seat walks every action, so most passes reach a flop, but a seat folded on every sampled line, or a street no line reaches, is looked up for nothing, and at 8 seats most seats fold before the flop. How many of the lookups a pass reads is what that ticket would count first; it is not measured here.
 
 ## The runs of the M7 gate
 
