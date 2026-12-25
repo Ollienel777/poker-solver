@@ -5,27 +5,51 @@
 //! [`Game::new`] builds it from a [`GameConfig`]:
 //!
 //! - The config's preflop tree ([`PreflopTree`]).
-//! - Under each line of it that ends at a flop, a chance node that deals the flop, then the
-//!   [`AbstractTree`] of the players who see it, with the pot and the chips behind at the flop
-//!   and the config's `[abstract_postflop]` (DECISIONS D27). Its chance nodes deal the turn and
-//!   the river.
+//! - Under each line of it that ends at a flop, a node that deals the flop ([`Node::Flop`]) and
+//!   leads into the [`AbstractTree`] of the players who see it, built from the pot and the chips
+//!   behind at the flop and the config's `[abstract_postflop]` (DECISIONS D27). The lines with
+//!   the same players, pot and stack share one tree, and its rows (D28): it is laid out once,
+//!   where the first of them in pre-order reaches it, and the flop node of every later one leads
+//!   back to it. Its chance nodes deal the turn and the river.
 //! - A line that ends all-in before the flop is a showdown on the five cards of the deal, and
 //!   one that ends with a fold is a fold.
 //!
 //! The solver deals every card of a hand before it walks the game, so a chance node is only a
 //! step to its child.
 //!
+//! # The shared postflop trees
+//!
+//! A postflop tree knows its players, numbered 0, 1, … in the order they act after the flop,
+//! and not which seats they are. The flop node carries what is particular to its line, a
+//! [`Line`]: the seats still in, in that order, so that the tree's player `p` is the seat
+//! `seats[p]`, and what each seat put in before the flop. A walk that passes a flop node keeps
+//! its line below it, and with it turns the actor of a postflop decision into the seat whose
+//! cards it plays, and an end of the hand in the tree ([`PostflopTerminal`]: who folded or
+//! shows down, and what each player put in since the flop, in the tree's players) into the
+//! line's own end in seats ([`Line::terminal`]), which is priced as any other.
+//!
+//! The players, the pot and the stack are enough to build the tree, and to price it for the
+//! players still in: they have all put in the same before the flop (DECISIONS P7), the stack
+//! less what each has behind, and the rest of the pot is dead money from the seats that folded.
+//! Two lines with one tree have the same dead money, though not from the same seats, so a
+//! player still in wins or loses the same at a shared end on either line, while each folded seat
+//! loses what it put in on its own.
+//!
 //! # Information sets
 //!
 //! - Before the flop a player knows its hand class, one of the 169, and the node, so an
 //!   information set is a (class, node) pair.
-//! - After the flop a player knows only its bucket on the node's street ([`crate::abstraction`]),
-//!   so an information set is a (bucket, node) pair. The class and earlier streets' buckets are
-//!   forgotten, while the node still carries the whole public line.
+//! - After the flop a player knows only its bucket on the node's street ([`crate::abstraction`])
+//!   and the node of the shared tree, so an information set is a (bucket, node) pair. The class,
+//!   the earlier streets' buckets and the preflop line are forgotten, beyond the players, the
+//!   pot, the stacks and the actor's place among the players: a row is played by whichever seat
+//!   is in that place on the line the walk came by.
 //!
 //! Each decision node owns one *row* of regrets per class or bucket, as long as its actions, in
 //! one array: at a node whose rows start at `r` with `k` actions, the row of class or bucket `h`
-//! is `r + h × k .. r + (h + 1) × k`. Nodes and their rows are both in pre-order. A preflop
+//! is `r + h × k .. r + (h + 1) × k`. Nodes and their rows are both in pre-order, a shared tree
+//! where its first line reaches it, so a game in which no two flops share a tree, such as the
+//! heads-up one, is laid out node for node as it was before trees were shared. A preflop
 //! decision also owns rows of strategy sums, laid out the same way in a second array: only the
 //! preflop strategy is averaged (DECISIONS P6). There are no maps; a node's index finds its rows.
 //!
@@ -33,6 +57,8 @@
 //!
 //! A payoff ([`Game::payoff`]) counts from the start of the hand: a seat's chips at the end
 //! less its stack, antes and blinds included. Over all seats the payoffs sum to minus the rake.
+//! An end in a postflop tree is priced on the line the walk came by, as [`Line::terminal`]
+//! makes it.
 //!
 //! - The rake on a pot of `pot` chips is `min(cap, percent / 100 × pot)`, in `f64`, as the
 //!   postflop solver takes it. With `no_flop_no_drop`, as every config sets it, a hand that
@@ -46,12 +72,14 @@
 //!
 //! # Memory
 //!
-//! At 8 players the preflop tree ends at hundreds of thousands of flops, so the game can need
-//! far more memory than a machine has. [`GameSize::of`] counts the game from the preflop tree
-//! and [`AbstractTree::count`], without building it, and [`Game::new`] refuses a game whose
-//! estimate ([`GameSize::memory`]) is over the limit before allocating it.
+//! At 8 players the preflop tree ends at about a hundred thousand flops, so the game can need
+//! more memory than a machine has. [`GameSize::of`] counts the game from the preflop tree and
+//! [`AbstractTree::count`], each distinct postflop tree once, without building it, and
+//! [`Game::new`] refuses a game whose estimate ([`GameSize::memory`]) is over the limit before
+//! allocating it.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::fmt;
 
 use thiserror::Error;
@@ -112,7 +140,8 @@ impl fmt::Display for Round {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Decision {
     pub round: Round,
-    /// The seat to act.
+    /// Who acts: before the flop a seat, and after it a player of the shared postflop tree, the
+    /// seat [`Line::seat`] gives on the line the walk came by.
     pub actor: u8,
     pub actions: u8,
     /// Its children are `Game::children()[first .. first + actions]`, in the order of its
@@ -128,12 +157,25 @@ pub struct Decision {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Node {
     Decision(Decision),
-    /// Deals a street, which the deal already holds: the walk goes on to `child`.
+    /// Deals the turn or the river, which the deal already holds: the walk goes on to `child`.
     Chance {
         child: u32,
     },
-    /// The end of the hand: `Game::terminals()[index]`.
+    /// Deals the flop at the end of a preflop line, which the deal already holds:
+    /// `Game::lines()[line]` says which seats see it and what each put in, and the walk goes on
+    /// to `child`, the root of the postflop tree the line shares with every line of the same
+    /// players, pot and stack.
+    Flop {
+        line: u32,
+        child: u32,
+    },
+    /// The end of a hand before the flop: `Game::terminals()[index]`, in seats.
     Terminal {
+        index: u32,
+    },
+    /// The end of a hand in a postflop tree: `Game::postflop_terminals()[index]`, in the tree's
+    /// players, which [`Line::terminal`] turns into the end of the line the walk came by.
+    PostflopTerminal {
         index: u32,
     },
 }
@@ -147,7 +189,7 @@ pub enum TerminalKind {
     Showdown,
 }
 
-/// The end of a hand.
+/// The end of a hand, in seats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Terminal {
     pub kind: TerminalKind,
@@ -158,6 +200,66 @@ pub struct Terminal {
     pub in_hand: u16,
     /// The chips each seat put in, antes included; seats past the table's are 0.
     pub put_in: [Chips; MAX_SEATS],
+}
+
+/// The end of a hand in a shared postflop tree, in the tree's players: which of them are
+/// still in and what each put in since the flop. [`Line::terminal`] makes a line's own end of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PostflopTerminal {
+    /// A fold's `winner` is a player of the tree.
+    pub outcome: AbstractOutcome,
+    /// Bit `p` is set for each player `p` still in.
+    pub in_hand: u16,
+    /// The chips each player put in since the flop; players past the tree's are 0.
+    pub put_in: [Chips; MAX_SEATS],
+}
+
+/// A preflop line that ends at a flop, as its flop node carries it: who sees the flop and what
+/// each seat put in. The module documentation says how a walk uses it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Line {
+    /// The seats still in, in the order they act after the flop: the postflop tree's player `p`
+    /// is the seat `seats[p]`. Entries from `players` on are 0 and unused.
+    pub seats: [u8; MAX_SEATS],
+    /// The players who see the flop, the postflop tree's.
+    pub players: u8,
+    /// The chips each seat put in before the flop, antes included; seats past the table's are 0.
+    pub put_in: [Chips; MAX_SEATS],
+}
+
+impl Line {
+    /// The seat of the postflop tree's player `player` on this line.
+    pub fn seat(&self, player: u8) -> u8 {
+        debug_assert!(player < self.players, "player {player} of {}", self.players);
+        self.seats[player as usize]
+    }
+
+    /// The end of the hand on this line at the shared tree's end `end`, in seats: a seat still
+    /// in has put in what it put in before the flop and what its player put in since, a seat
+    /// that folded before the flop what it put in then, and the pot is raked, as it always is
+    /// once the flop is dealt.
+    pub fn terminal(&self, end: &PostflopTerminal) -> Terminal {
+        let mut put_in = self.put_in;
+        let mut in_hand = 0u16;
+        for (player, &seat) in self.seats[..self.players as usize].iter().enumerate() {
+            put_in[seat as usize] += end.put_in[player];
+            if end.in_hand & (1 << player) != 0 {
+                in_hand |= 1 << seat;
+            }
+        }
+        let kind = match end.outcome {
+            AbstractOutcome::Fold { winner } => TerminalKind::Fold {
+                winner: self.seat(winner),
+            },
+            AbstractOutcome::Showdown => TerminalKind::Showdown,
+        };
+        Terminal {
+            kind,
+            raked: true,
+            in_hand,
+            put_in,
+        }
+    }
 }
 
 /// Why a game was not built.
@@ -178,16 +280,20 @@ pub struct GameSize {
     pub seats: usize,
     /// The preflop tree's counts.
     pub preflop: PreflopCounts,
-    /// The postflop trees' counts, summed over every flop.
+    /// The postflop trees' counts, summed over the distinct trees, each once.
     pub postflop: NodeCounts,
     /// The buckets of the flop, the turn and the river.
     pub buckets: [usize; 3],
     /// Distinct postflop trees: flops with the same players, pot and stack share one.
     pub trees: usize,
-    /// Nodes of the game, entries of its children, and its terminals.
+    /// Nodes of the game and entries of its children.
     pub nodes: u64,
     pub children: u64,
+    /// Ends of the hand before the flop, and in the postflop trees.
     pub terminals: u64,
+    pub postflop_terminals: u64,
+    /// Lines that end at a flop, one for each flop node.
+    pub lines: u64,
     /// Entries of the regrets and of the strategy sums.
     pub regrets: u64,
     pub strategy: u64,
@@ -200,7 +306,7 @@ pub struct GameMemory {
     pub regrets: u64,
     /// Strategy sums, an `f64` each.
     pub strategy: u64,
-    /// The game's nodes, children and terminals.
+    /// The game's nodes, children, terminals and lines.
     pub nodes: u64,
     /// The preflop tree, kept for the paths of its nodes.
     pub preflop_tree: u64,
@@ -254,7 +360,8 @@ fn spec(config: &GameConfig, players: usize, pot: Chips, stack: Chips) -> Abstra
     }
 }
 
-/// The players, pot and chips behind of a flop that a preflop terminal leads to.
+/// The players, pot and chips behind of a flop that a preflop terminal leads to: the key of the
+/// postflop tree it shares with every flop of the same three.
 fn flop_of(config: &GameConfig, put_in: &[Chips], in_hand: u16) -> (usize, Chips, Chips) {
     let first = in_hand.trailing_zeros() as usize;
     let pot = put_in.iter().sum();
@@ -278,8 +385,8 @@ impl GameSize {
         buckets: [usize; 3],
     ) -> Result<GameSize, GameError> {
         let preflop = tree.counts();
+        // Each distinct tree is counted once, however many flops share it.
         let mut memo: HashMap<(usize, Chips, Chips), NodeCounts> = HashMap::new();
-        let mut postflop = NodeCounts::default();
         for node in tree.nodes() {
             let PreflopNode::Terminal {
                 end: PreflopEnd::Flop,
@@ -290,15 +397,13 @@ impl GameSize {
                 continue;
             };
             let key = flop_of(config, put_in, *in_hand);
-            let counts = match memo.get(&key) {
-                Some(counts) => *counts,
-                None => {
-                    let counts = AbstractTree::count(&spec(config, key.0, key.1, key.2))?;
-                    memo.insert(key, counts);
-                    counts
-                }
-            };
-            add_counts(&mut postflop, &counts);
+            if let Entry::Vacant(entry) = memo.entry(key) {
+                entry.insert(AbstractTree::count(&spec(config, key.0, key.1, key.2))?);
+            }
+        }
+        let mut postflop = NodeCounts::default();
+        for counts in memo.values() {
+            add_counts(&mut postflop, counts);
         }
         let flops: usize = preflop.flops.iter().sum();
         let mut size = GameSize {
@@ -310,6 +415,8 @@ impl GameSize {
             nodes: 0,
             children: 0,
             terminals: 0,
+            postflop_terminals: 0,
+            lines: flops as u64,
             regrets: 0,
             strategy: 0,
         };
@@ -317,9 +424,12 @@ impl GameSize {
         let player: usize = streets.iter().map(|s| s.player).sum();
         let chance: usize = streets.iter().map(|s| s.chance).sum();
         let ends: usize = streets.iter().map(|s| s.fold + s.showdown).sum();
-        size.terminals = (preflop.folds + preflop.all_ins + ends) as u64;
-        // A flop's chance node stands where its preflop terminal was.
-        size.nodes = (preflop.player + flops + player + chance) as u64 + size.terminals;
+        size.terminals = (preflop.folds + preflop.all_ins) as u64;
+        size.postflop_terminals = ends as u64;
+        // A flop node stands where its preflop terminal was, one for each line.
+        size.nodes = (preflop.player + flops + player + chance) as u64
+            + size.terminals
+            + size.postflop_terminals;
         size.children = (preflop.actions + streets.iter().map(|s| s.actions).sum::<usize>()) as u64;
         size.strategy = (NUM_CLASSES * preflop.actions) as u64;
         size.regrets = size.strategy
@@ -344,7 +454,9 @@ impl GameSize {
             strategy: self.strategy * 8,
             nodes: self.nodes * size_of::<Node>() as u64
                 + self.children * 4
-                + self.terminals * size_of::<Terminal>() as u64,
+                + self.terminals * size_of::<Terminal>() as u64
+                + self.postflop_terminals * size_of::<PostflopTerminal>() as u64
+                + self.lines * size_of::<Line>() as u64,
             preflop_tree: (self.preflop.player * player
                 + self.preflop.actions * size_of::<u32>()
                 + preflop_terminals * terminal) as u64,
@@ -375,6 +487,8 @@ pub struct Game {
     nodes: Vec<Node>,
     children: Vec<u32>,
     terminals: Vec<Terminal>,
+    postflop_terminals: Vec<PostflopTerminal>,
+    lines: Vec<Line>,
     /// Each preflop decision's index in the preflop tree and in the game, in pre-order.
     preflop_decisions: Vec<(u32, u32)>,
     size: GameSize,
@@ -409,6 +523,8 @@ impl Game {
             nodes: Vec::with_capacity(size.nodes as usize),
             children: Vec::with_capacity(size.children as usize),
             terminals: Vec::with_capacity(size.terminals as usize),
+            postflop_terminals: Vec::with_capacity(size.postflop_terminals as usize),
+            lines: Vec::with_capacity(size.lines as usize),
             preflop_decisions: Vec::with_capacity(size.preflop.player),
             regrets: 0,
             strategy: 0,
@@ -419,6 +535,12 @@ impl Game {
         debug_assert_eq!(builder.children.len() as u64, size.children);
         debug_assert_eq!(builder.terminals.len() as u64, size.terminals);
         debug_assert_eq!(
+            builder.postflop_terminals.len() as u64,
+            size.postflop_terminals
+        );
+        debug_assert_eq!(builder.lines.len() as u64, size.lines);
+        debug_assert_eq!(builder.trees.len(), size.trees);
+        debug_assert_eq!(
             (builder.regrets, builder.strategy),
             (size.regrets, size.strategy)
         );
@@ -428,6 +550,8 @@ impl Game {
             nodes: builder.nodes,
             children: builder.children,
             terminals: builder.terminals,
+            postflop_terminals: builder.postflop_terminals,
+            lines: builder.lines,
             preflop_decisions: builder.preflop_decisions,
             size,
         };
@@ -482,6 +606,23 @@ impl Game {
 
     pub fn terminal(&self, index: u32) -> &Terminal {
         &self.terminals[index as usize]
+    }
+
+    pub fn postflop_terminals(&self) -> &[PostflopTerminal] {
+        &self.postflop_terminals
+    }
+
+    pub fn postflop_terminal(&self, index: u32) -> &PostflopTerminal {
+        &self.postflop_terminals[index as usize]
+    }
+
+    /// The lines that end at a flop, in the pre-order of their flop nodes.
+    pub fn lines(&self) -> &[Line] {
+        &self.lines
+    }
+
+    pub fn line(&self, index: u32) -> &Line {
+        &self.lines[index as usize]
     }
 
     /// The entries of the regrets and of the strategy sums.
@@ -576,12 +717,14 @@ struct Builder<'a> {
     nodes: Vec<Node>,
     children: Vec<u32>,
     terminals: Vec<Terminal>,
+    postflop_terminals: Vec<PostflopTerminal>,
+    lines: Vec<Line>,
     preflop_decisions: Vec<(u32, u32)>,
     /// The next free entries of the regrets and the strategy sums.
     regrets: u64,
     strategy: u64,
-    /// The postflop trees built so far, by players, pot and stack.
-    trees: HashMap<(usize, Chips, Chips), AbstractTree>,
+    /// The root of each postflop tree laid out so far, by players, pot and stack.
+    trees: HashMap<(usize, Chips, Chips), u32>,
 }
 
 impl Builder<'_> {
@@ -664,36 +807,52 @@ impl Builder<'_> {
         }
     }
 
-    /// Adds the flop's chance node and the postflop tree under it; returns the chance node.
+    /// Adds the flop node of a line and, if no line before it has its players, pot and stack,
+    /// the postflop tree they share; returns the flop node.
     fn flop(&mut self, put_in: [Chips; MAX_SEATS], in_hand: u16) -> Result<u32, GameError> {
         let seats = self.config.players;
         let key = flop_of(self.config, &put_in[..seats], in_hand);
-        if !self.trees.contains_key(&key) {
-            let tree = AbstractTree::build(spec(self.config, key.0, key.1, key.2))?;
-            self.trees.insert(key, tree);
-        }
         // The seats still in, in the order they act after the flop: the tree's players 0, 1, ….
-        let seat_of: Vec<u8> = (0..seats as u8)
-            .filter(|&s| in_hand & (1 << s) != 0)
-            .collect();
+        let mut line = Line {
+            seats: [0; MAX_SEATS],
+            players: 0,
+            put_in,
+        };
+        for seat in (0..seats).filter(|&s| in_hand & (1 << s) != 0) {
+            line.seats[line.players as usize] = seat as u8;
+            line.players += 1;
+        }
+        // One tree serves every player still in, since they have all put in the same and so
+        // have the same stack behind (DECISIONS P7).
+        debug_assert!(
+            line.seats[..line.players as usize]
+                .iter()
+                .all(|&seat| self.config.stack - put_in[seat as usize] == key.2),
+            "the players still in at a flop have put in unequal amounts: {put_in:?}"
+        );
         let index = self.nodes.len() as u32;
-        self.nodes.push(Node::Chance { child: 0 });
-        let tree = self.trees.remove(&key).expect("just built");
-        let child = self.postflop(&tree, AbstractTree::ROOT, &seat_of, &put_in);
-        self.trees.insert(key, tree);
-        self.nodes[index as usize] = Node::Chance { child };
+        let slot = self.lines.len() as u32;
+        self.lines.push(line);
+        self.nodes.push(Node::Flop {
+            line: slot,
+            child: 0,
+        });
+        let child = match self.trees.get(&key) {
+            Some(&root) => root,
+            None => {
+                let tree = AbstractTree::build(spec(self.config, key.0, key.1, key.2))?;
+                let root = self.postflop(&tree, AbstractTree::ROOT);
+                self.trees.insert(key, root);
+                root
+            }
+        };
+        self.nodes[index as usize] = Node::Flop { line: slot, child };
         Ok(index)
     }
 
-    /// Adds the postflop subtree at `index` of `tree`, whose players are the seats `seat_of`
-    /// with `base` put in before the flop; returns its root's index.
-    fn postflop(
-        &mut self,
-        tree: &AbstractTree,
-        index: u32,
-        seat_of: &[u8],
-        base: &[Chips; MAX_SEATS],
-    ) -> u32 {
+    /// Adds the postflop subtree at `index` of `tree`, in the tree's own players; returns its
+    /// root's index.
+    fn postflop(&mut self, tree: &AbstractTree, index: u32) -> u32 {
         match tree.node(index) {
             AbstractNode::Player {
                 street,
@@ -702,9 +861,9 @@ impl Builder<'_> {
                 children,
             } => {
                 let round = Round::of(*street);
-                let (at, first) = self.decision(round, seat_of[*actor as usize], actions.len());
+                let (at, first) = self.decision(round, *actor, actions.len());
                 for (slot, &child) in children.iter().enumerate() {
-                    let child = self.postflop(tree, child, seat_of, base);
+                    let child = self.postflop(tree, child);
                     self.children[first as usize + slot] = child;
                 }
                 at
@@ -712,7 +871,7 @@ impl Builder<'_> {
             AbstractNode::Chance { child, .. } => {
                 let at = self.nodes.len() as u32;
                 self.nodes.push(Node::Chance { child: 0 });
-                let child = self.postflop(tree, *child, seat_of, base);
+                let child = self.postflop(tree, *child);
                 self.nodes[at as usize] = Node::Chance { child };
                 at
             }
@@ -722,30 +881,21 @@ impl Builder<'_> {
                 in_hand,
                 ..
             } => {
-                let mut put_in = *base;
-                let mut seats_in = 0u16;
-                for (player, &seat) in seat_of.iter().enumerate() {
-                    put_in[seat as usize] += contributions[player];
-                    if in_hand & (1 << player) != 0 {
-                        seats_in |= 1 << seat;
-                    }
-                }
-                let kind = match outcome {
-                    AbstractOutcome::Fold { winner } => TerminalKind::Fold {
-                        winner: seat_of[*winner as usize],
-                    },
-                    AbstractOutcome::Showdown => TerminalKind::Showdown,
-                };
-                self.terminal(Terminal {
-                    kind,
-                    raked: true,
-                    in_hand: seats_in,
+                let mut put_in = [0; MAX_SEATS];
+                put_in[..contributions.len()].copy_from_slice(contributions);
+                let at = self.nodes.len() as u32;
+                let slot = self.postflop_terminals.len() as u32;
+                self.postflop_terminals.push(PostflopTerminal {
+                    outcome: *outcome,
+                    in_hand: *in_hand,
                     put_in,
-                })
+                });
+                self.nodes.push(Node::PostflopTerminal { index: slot });
+                at
             }
         }
     }
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

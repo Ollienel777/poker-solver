@@ -13,26 +13,38 @@
 //!
 //! 1. **Strategy pass**, on iterations that are a multiple of `strategy_interval` only. It
 //!    deals a hand ([below](#random-numbers)), then walks the game from the root:
-//!    - at a terminal, and at the chance node that deals the flop, it stops, since only the
-//!      preflop strategy is averaged (DECISIONS P6);
+//!    - at a terminal, and at the node that deals the flop, it stops, since only the preflop
+//!      strategy is averaged (DECISIONS P6);
 //!    - at a decision of seat `p`, it adds the current strategy of `p`'s class to that row's
 //!      strategy sums, draws one action from that strategy and follows it;
 //!    - at a decision of another seat, it follows every action, in order.
 //! 2. **Regret pass.** It deals another hand, then walks the game from the root, returning the
 //!    sampled value `v` for seat `p`:
-//!    - at a terminal, `v` is `p`'s payoff ([`Game::payoff`]);
-//!    - at a chance node, the hand already holds the street's cards, and `v` is the child's;
+//!    - at a terminal, `v` is `p`'s payoff ([`Game::payoff`]); at the end of a postflop tree, its
+//!      payoff at the end of the line the walk came by ([`Line::terminal`]);
+//!    - at a chance node, the hand already holds the street's cards, and `v` is the child's; the
+//!      node that deals the flop also gives the walk its line, which it keeps below;
+//!    - a decision is played by its actor's seat: before the flop the actor is the seat, and
+//!      after it a player of the shared postflop tree, the seat [`Line::seat`] gives;
 //!    - at a decision of another seat, it draws one action from that seat's current strategy for
 //!      its class before the flop or its bucket after it, and `v` is that child's;
 //!    - at a decision of seat `p`, it walks every action `a`, in order, then
-//!      `v = Σ_a σ(a) · v(a)`, and adds `v(a) − v` to each action's regret
-//!      ([`pk_cfr::integer::add_regret`]).
+//!      `v = Σ_a σ(a) · v(a)`, and sets `v(a) − v` aside for each action's regret.
+//!
+//!    Once the walk is back at the root, it adds each regret set aside to its row, in the order
+//!    they were set aside ([`pk_cfr::integer::add_regret`]).
 //!
 //! The *current strategy* of a row is regret matching on its regrets as they stand
-//! ([`pk_cfr::integer::regret_matching`]). Each pass reaches a row of seat `p` at most once,
-//! since a node is one public line and the hand is fixed, so a row's update needs no buffer.
-//! Why these passes give unbiased regrets and an average weighted by each seat's own reach is
-//! argued in `pk_cfr::mccfr` (DECISIONS P19).
+//! ([`pk_cfr::integer::regret_matching`]). A pass can reach a row of a shared postflop tree on
+//! more than one line, and the row may be seat `p`'s on one line and another seat's on the
+//! next, so the pass adds its regrets only at its end: every row is played at the strategy it
+//! had when the pass began, on every line, and its regrets are the sum over those lines, as CFR
+//! takes an information set of a game with imperfect recall (Lanctot et al., *No-Regret
+//! Learning in Extensive-Form Games with Imperfect Recall*, ICML 2012; DECISIONS P112). Before
+//! the flop a row is reached at most once, since a preflop node is one public line and the hand
+//! is fixed. Why these passes give unbiased
+//! regrets and an average weighted by each seat's own reach is argued in `pk_cfr::mccfr`
+//! (DECISIONS P19).
 //!
 //! # Epochs
 //!
@@ -63,8 +75,9 @@
 //! for bit every time. On more, the threads take iterations from a shared counter and read and
 //! write the shared rows with relaxed atomic loads and stores, without locks, as Hogwild! (Recht
 //! et al., NIPS 2011) and Pluribus do: two threads may update a row at once and one update may
-//! be lost, so the result depends on timing. Every thread finishes before an epoch's discount
-//! and before [`Solver::run`] returns.
+//! be lost, and a pass may read a row that another thread's pass has just updated, so the result
+//! depends on timing. Each thread keeps its own regrets set aside. Every thread finishes before
+//! an epoch's discount and before [`Solver::run`] returns.
 
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::time::Instant;
@@ -78,7 +91,11 @@ use pk_core::{Card, CardSet, Combo, HandClass, HandRank, NUM_CARDS, evaluate};
 use pk_game::Street;
 
 use crate::abstraction::{CardAbstraction, street_index, union};
-use crate::game::{Decision, Game, MAX_SEATS, Node, Round};
+use crate::game::{Decision, Game, Line, MAX_SEATS, Node, Round};
+
+/// The regrets a regret pass sets aside, each an entry of the regrets and what to add to it, in
+/// the order the walk set them aside.
+type Pending = Vec<(usize, f64)>;
 
 /// The most actions a decision has: fold, call and a raise before the flop; check or fold and
 /// call, with a bet or raise and all-in, after it.
@@ -184,9 +201,8 @@ impl Deal {
         deal
     }
 
-    /// The row a seat plays at a decision: its class before the flop, its bucket after.
-    fn row(&self, decision: &Decision) -> usize {
-        let seat = decision.actor as usize;
+    /// The row `seat` plays at a decision: its class before the flop, its bucket after.
+    fn row(&self, decision: &Decision, seat: usize) -> usize {
         match decision.round.street() {
             None => self.classes[seat] as usize,
             Some(street) => self.buckets[seat][street_index(street)] as usize,
@@ -322,11 +338,12 @@ impl<'a> Solver<'a> {
     fn run_span(&self, first: u64, last: u64, threads: usize, deadline: Option<Instant>) -> u64 {
         let past = || deadline.is_some_and(|deadline| Instant::now() >= deadline);
         if threads == 1 {
+            let mut pending = Pending::new();
             for t in first..=last {
                 if past() {
                     return t - 1;
                 }
-                self.iteration(t);
+                self.iteration(t, &mut pending);
             }
             return last;
         }
@@ -336,12 +353,13 @@ impl<'a> Solver<'a> {
         std::thread::scope(|scope| {
             for _ in 0..threads {
                 scope.spawn(|| {
+                    let mut pending = Pending::new();
                     while !past() {
                         let t = next.fetch_add(1, Ordering::Relaxed);
                         if t > last {
                             break;
                         }
-                        self.iteration(t);
+                        self.iteration(t, &mut pending);
                     }
                 });
             }
@@ -361,8 +379,8 @@ impl<'a> Solver<'a> {
         }
     }
 
-    /// Iteration `t`.
-    fn iteration(&self, t: u64) {
+    /// Iteration `t`, with `pending` to set the regrets of each regret pass aside in, empty.
+    fn iteration(&self, t: u64, pending: &mut Pending) {
         let mut rng = self.base.clone();
         rng.set_stream(t);
         rng.set_word_pos(0);
@@ -373,7 +391,19 @@ impl<'a> Solver<'a> {
                 self.strategy_walk(Game::ROOT, seat, &deal, &mut rng);
             }
             let deal = Deal::draw(&mut rng, seats, Some(self.abstraction));
-            self.regret_walk(Game::ROOT, seat, &deal, &mut rng);
+            self.regret_walk(Game::ROOT, seat, None, &deal, &mut rng, pending);
+            self.add_pending(pending);
+        }
+    }
+
+    /// Adds each regret set aside to its entry, in order, and empties `pending`.
+    fn add_pending(&self, pending: &mut Pending) {
+        for (entry, regret) in pending.drain(..) {
+            let cell = &self.regrets[entry];
+            cell.store(
+                add_regret(cell.load(Ordering::Relaxed), regret),
+                Ordering::Relaxed,
+            );
         }
     }
 
@@ -390,7 +420,7 @@ impl<'a> Solver<'a> {
 
     fn strategy_walk(&self, node: u32, seat: usize, deal: &Deal, rng: &mut ChaCha8Rng) {
         let Node::Decision(decision) = self.game.node(node) else {
-            // A terminal, or the chance node of the flop.
+            // A terminal, or the node that deals the flop.
             return;
         };
         debug_assert_eq!(decision.round, Round::Preflop);
@@ -402,7 +432,7 @@ impl<'a> Solver<'a> {
             return;
         }
         let k = decision.actions as usize;
-        let row = deal.row(&decision);
+        let row = deal.row(&decision, seat);
         let mut strategy = [0.0; MAX_ACTIONS];
         self.current_row(&decision, row, &mut strategy);
         let base = decision.strategy as usize + row * k;
@@ -415,35 +445,57 @@ impl<'a> Solver<'a> {
         self.strategy_walk(children[action], seat, deal, rng);
     }
 
-    fn regret_walk(&self, node: u32, seat: usize, deal: &Deal, rng: &mut ChaCha8Rng) -> f64 {
+    /// The regret pass of `seat` below `node`, which the walk reached by `line` after the flop
+    /// and by none before it; sets the regrets it finds aside in `pending`.
+    fn regret_walk(
+        &self,
+        node: u32,
+        seat: usize,
+        line: Option<&Line>,
+        deal: &Deal,
+        rng: &mut ChaCha8Rng,
+        pending: &mut Pending,
+    ) -> f64 {
         match self.game.node(node) {
             Node::Terminal { index } => {
+                debug_assert!(line.is_none(), "a preflop end after the flop");
                 self.game
                     .payoff(self.game.terminal(index), seat, &deal.ranks)
             }
-            Node::Chance { child } => self.regret_walk(child, seat, deal, rng),
+            Node::PostflopTerminal { index } => {
+                let line = line.expect("a postflop end is reached by the flop of a line");
+                let terminal = line.terminal(self.game.postflop_terminal(index));
+                self.game.payoff(&terminal, seat, &deal.ranks)
+            }
+            Node::Chance { child } => self.regret_walk(child, seat, line, deal, rng, pending),
+            Node::Flop { line, child } => {
+                let line = self.game.line(line);
+                self.regret_walk(child, seat, Some(line), deal, rng, pending)
+            }
             Node::Decision(decision) => {
+                debug_assert_eq!(line.is_none(), decision.round == Round::Preflop);
+                let actor = match line {
+                    None => decision.actor,
+                    Some(line) => line.seat(decision.actor),
+                } as usize;
                 let k = decision.actions as usize;
-                let row = deal.row(&decision);
+                let row = deal.row(&decision, actor);
                 let mut strategy = [0.0; MAX_ACTIONS];
                 self.current_row(&decision, row, &mut strategy);
                 let children = self.game.children(&decision);
-                if decision.actor as usize != seat {
+                if actor != seat {
                     let action = sample(rng, &strategy[..k]);
-                    return self.regret_walk(children[action], seat, deal, rng);
+                    return self.regret_walk(children[action], seat, line, deal, rng, pending);
                 }
                 let mut values = [0.0; MAX_ACTIONS];
                 let mut value = 0.0;
                 for a in 0..k {
-                    values[a] = self.regret_walk(children[a], seat, deal, rng);
+                    values[a] = self.regret_walk(children[a], seat, line, deal, rng, pending);
                     value += strategy[a] * values[a];
                 }
                 let base = decision.regrets as usize + row * k;
-                for a in 0..k {
-                    let regret = &self.regrets[base + a];
-                    let updated = add_regret(regret.load(Ordering::Relaxed), values[a] - value);
-                    regret.store(updated, Ordering::Relaxed);
-                }
+                let found = values[..k].iter().map(|&v| v - value);
+                pending.extend((base..base + k).zip(found));
                 value
             }
         }

@@ -30,6 +30,7 @@ fn estimate_preflop_counts_the_heads_up_game_and_says_a_solve_would_run() {
         "10 decisions with 27 actions; 9 folds, 2 all-ins and 7 flops"
     );
     assert_eq!(value(&run, "Flops"), "7 heads-up");
+    assert!(value(&run, "Postflop").starts_with("7 distinct trees, shared by the 7 flops; "));
     assert_eq!(
         value(&run, "Game"),
         "3,691 nodes; 652,163 regrets and 4,563 strategy sums"
@@ -41,7 +42,8 @@ fn estimate_preflop_counts_the_heads_up_game_and_says_a_solve_would_run() {
 }
 
 #[test]
-fn estimate_preflop_says_an_8_handed_game_would_be_refused() {
+fn estimate_preflop_says_whether_an_8_handed_game_would_be_refused() {
+    // Config A fits under the local limit with its postflop trees shared (DECISIONS D28).
     let empty = scratch("estimate-preflop-a");
     let run = solver(&[
         "estimate-preflop",
@@ -56,18 +58,33 @@ fn estimate_preflop_says_an_8_handed_game_would_be_refused() {
         "21,538 heads-up, 32,368 3-way, 27,006 4-way, 13,636 5-way, 4,200 6-way, 736 7-way and \
          57 8-way"
     );
-    assert!(run.stdout.contains(
-        "A solve would be refused: the game needs 68.92 GB, more than the limit of 10.00 GB."
-    ));
-    // A limit as large as the estimate lets it run.
+    assert!(
+        value(&run, "Postflop").starts_with("531 distinct trees, shared by the 99,541 flops; ")
+    );
+    assert!(
+        run.stdout
+            .contains("A solve would run: the game needs 4.91 GB, under the limit of 10.00 GB.")
+    );
+    // Config B does not, and a limit as large as its estimate lets it run.
     let run = solver(&[
         "estimate-preflop",
         "--config",
-        "a",
+        "b",
+        "--buckets",
+        arg(&empty),
+    ])
+    .succeeded();
+    assert!(run.stdout.contains(
+        "A solve would be refused: the game needs 17.68 GB, more than the limit of 10.00 GB."
+    ));
+    let run = solver(&[
+        "estimate-preflop",
+        "--config",
+        "b",
         "--buckets",
         arg(&empty),
         "--max-memory",
-        "69",
+        "18",
     ])
     .succeeded();
     assert!(run.stdout.contains("A solve would run"));

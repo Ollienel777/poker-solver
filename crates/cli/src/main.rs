@@ -90,14 +90,16 @@ enum Command {
     /// Print the size of a config's abstracted game and the memory a preflop solve would need.
     ///
     /// The game is the config's preflop tree with a small postflop tree, of its
-    /// [abstract_postflop] sizes, under every line that sees a flop. The command counts it
-    /// without building it, from the bucket files' counts or the default of 200 a street, prints
-    /// its nodes and the memory item by item, and says whether solve-preflop would refuse it.
+    /// [abstract_postflop] sizes, under every line that sees a flop, one tree shared by all the
+    /// lines of the same players, pot and stack. The command counts it without building it, from
+    /// the bucket files' counts or the default of 200 a street, prints its nodes and the memory
+    /// item by item, and says whether solve-preflop would refuse it.
     EstimatePreflop(commands::estimate_preflop::Args),
     /// Solve a config's preflop game with Monte Carlo CFR, its postflop streets abstracted.
     ///
-    /// The game is the config's preflop tree with a small postflop tree under every flop, played
-    /// on the bucket files that build-buckets writes. Each iteration deals a hand for every seat
+    /// The game is the config's preflop tree with a small postflop tree under every flop, shared
+    /// by the flops of the same players, pot and stack, played on the bucket files that
+    /// build-buckets writes. Each iteration deals a hand for every seat
     /// and updates every seat's regrets in turn. The command prints the game, refuses one whose
     /// memory estimate is over --max-memory, and prints a row every --report-every iterations.
     /// On one thread a run is the same every time; on more it is not.

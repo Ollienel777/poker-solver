@@ -205,6 +205,58 @@ fn a_checkpoint_written_whole_at_once_loads_as_a_streamed_one_does() {
 }
 
 #[test]
+fn a_checkpoint_of_the_game_before_trees_were_shared_is_refused_as_another_game() {
+    // The heads-up game's hash at adf81ab, the commit before postflop trees were shared, when
+    // its flops were chance nodes and its postflop ends were in seats. Its rows are where they
+    // were, but the hash covers the layout, so its checkpoints are refused.
+    const BEFORE: u64 = 0x2e52_e09a_a4f7_f423;
+    let game = heads_up();
+    assert_ne!(game_hash(&game), BEFORE);
+    let mut solver = Solver::new(&game, &HandCategories, params()).unwrap();
+    solver.run(100, 1);
+    let mut raw = Vec::new();
+    for regret in solver.regrets() {
+        raw.extend_from_slice(&regret.to_le_bytes());
+    }
+    for sum in solver.strategy_sums() {
+        raw.extend_from_slice(&sum.to_le_bytes());
+    }
+    let compressed = zstd::encode_all(&raw[..], LEVEL).unwrap();
+    let header = Header {
+        config: config_hash(game.config()),
+        game: BEFORE,
+        abstraction: HandCategories.fingerprint(),
+        params: params(),
+        iterations: 100,
+        seconds: 1.0,
+        regrets: game.regrets_len(),
+        strategy: game.strategy_len(),
+        body_length: compressed.len() as u64,
+        body_hash: fnv1a(FNV_OFFSET, &raw),
+    };
+    let dir = scratch("before-sharing");
+    fs::create_dir_all(&dir).unwrap();
+    let mut bytes = header.to_bytes().to_vec();
+    bytes.extend_from_slice(&compressed);
+    fs::write(dir.join(file_name(100)), &bytes).unwrap();
+    let mut fresh = Solver::new(&game, &HandCategories, params()).unwrap();
+    let error = resume(&mut fresh, &dir).unwrap_err();
+    assert!(error.to_string().contains("of another game"), "{error}");
+    assert_eq!(fresh.iterations(), 0);
+    // The same file with this game's hash loads.
+    let header = Header {
+        game: game_hash(&game),
+        ..header
+    };
+    let mut bytes = header.to_bytes().to_vec();
+    bytes.extend_from_slice(&compressed);
+    fs::write(dir.join(file_name(100)), &bytes).unwrap();
+    assert_eq!(resume(&mut fresh, &dir).unwrap().unwrap().iterations, 100);
+    assert_eq!(fresh.regrets(), solver.regrets());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_damaged_body_leaves_the_solver_as_new() {
     let game = heads_up();
     let dir = scratch("cleared");
