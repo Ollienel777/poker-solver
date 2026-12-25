@@ -293,12 +293,13 @@ fn payoffs_by_hand() {
 
 #[test]
 fn the_8_handed_games_are_counted_without_being_built() {
-    // The estimates M7's gate extrapolates from (#65): config A at 200 buckets a street needs
-    // about 187 GB, config C about 15 GB, far past the local limit.
+    // With the cap of 3 preflop raises (DECISIONS D28), config A at 200 buckets a street needs
+    // about 69 GB and config C about 13 GB, both past the local limit. At M7's 4 raises, the
+    // estimates its gate extrapolates from (#65), they needed about 187 GB and 15 GB.
     let a = GameSize::of(&load("a"), [200, 200, 200]).unwrap();
-    assert_eq!(a.nodes, 291_243_000);
-    assert_eq!(a.regrets, 42_520_825_117);
-    assert_eq!(a.trees, 977);
+    assert_eq!(a.nodes, 98_130_909);
+    assert_eq!(a.regrets, 16_044_189_781);
+    assert_eq!(a.trees, 531);
     let error = Game::new(&load("c"), [200, 200, 200], Game::DEFAULT_MAX_MEMORY).unwrap_err();
     assert!(matches!(error, GameError::TooLarge { .. }), "{error}");
 }

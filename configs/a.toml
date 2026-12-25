@@ -27,7 +27,7 @@ fourbet = 2.3
 allin_threshold = 0.40  # a raise that would commit more than 40% of the live stack goes all-in
 limps = "blinds"        # only the blinds may complete (DECISIONS D26)
 iso_per_limper = 1.0    # a raise over limpers adds 1 effective blind per limper
-max_raises = 4
+max_raises = 3          # the open, the 3-bet and the 4-bet, then fold or call (DECISIONS D28)
 
 [postflop]              # the exact postflop solver
 flop = { bets = [0.33, 0.75], raises = [3.0], allin = false }

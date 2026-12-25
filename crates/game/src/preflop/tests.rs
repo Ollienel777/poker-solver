@@ -422,40 +422,42 @@ fn a_raise_past_the_threshold_goes_all_in() {
 
 #[test]
 fn node_counts_for_every_config() {
-    // Reported on #59. Config B has no all-in: at 200bb the 5-bet, 2.3 x 23bb, is 26% of the
-    // stack, and after it the cap of 4 raises leaves fold or call.
+    // Measured on #102, with the cap of 3 raises (DECISIONS D28). Configs A and B have no
+    // all-in, and the same tree: the cap ends the betting at the 4-bet, at most 2.3 x 14bb =
+    // 32.2bb, under 40% of a 100bb stack. In D only a 4-bet of the straddler's raise over two
+    // limpers, 2.3 x 36bb, passes 40% of 199.5bb.
     let expected = [
         (
             "a",
-            1_292_776,
-            2_685_093,
-            99_549,
-            525_009,
-            [180_648, 257_931, 202_385, 95_155, 27_019, 4_320, 302],
+            99_548,
+            205_149,
+            6_061,
+            0,
+            [21_538, 32_368, 27_006, 13_636, 4_200, 736, 57],
         ),
         (
             "b",
-            1_292_776,
-            2_685_093,
-            99_549,
+            99_548,
+            205_149,
+            6_061,
             0,
-            [325_683, 443_240, 330_400, 147_350, 39_676, 6_020, 400],
+            [21_538, 32_368, 27_006, 13_636, 4_200, 736, 57],
         ),
         (
             "c",
-            571_659,
-            1_180_742,
-            37_433,
-            534_227,
+            99_604,
+            205_285,
+            6_086,
+            62_172,
             [6_676, 11_327, 10_713, 6_126, 2_128, 418, 36],
         ),
         (
             "d",
-            1_292_864,
-            2_685_309,
-            99_590,
-            721_220,
-            [130_141, 189_951, 152_675, 73_630, 21_462, 3_524, 253],
+            99_604,
+            205_285,
+            6_086,
+            15,
+            [21_567, 32_379, 27_006, 13_636, 4_200, 736, 57],
         ),
     ];
     for (name, player, actions, folds, all_ins, flops) in expected {

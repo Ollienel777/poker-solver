@@ -53,11 +53,11 @@ fn estimate_preflop_says_an_8_handed_game_would_be_refused() {
     .succeeded();
     assert_eq!(
         value(&run, "Flops"),
-        "180,648 heads-up, 257,931 3-way, 202,385 4-way, 95,155 5-way, 27,019 6-way, 4,320 7-way \
-         and 302 8-way"
+        "21,538 heads-up, 32,368 3-way, 27,006 4-way, 13,636 5-way, 4,200 6-way, 736 7-way and \
+         57 8-way"
     );
     assert!(run.stdout.contains(
-        "A solve would be refused: the game needs 186.52 GB, more than the limit of 10.00 GB."
+        "A solve would be refused: the game needs 68.92 GB, more than the limit of 10.00 GB."
     ));
     // A limit as large as the estimate lets it run.
     let run = solver(&[
@@ -67,7 +67,7 @@ fn estimate_preflop_says_an_8_handed_game_would_be_refused() {
         "--buckets",
         arg(&empty),
         "--max-memory",
-        "200",
+        "69",
     ])
     .succeeded();
     assert!(run.stdout.contains("A solve would run"));
