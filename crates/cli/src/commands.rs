@@ -7,6 +7,7 @@ pub mod compare;
 pub mod compare_preflop;
 pub mod estimate;
 pub mod estimate_preflop;
+pub mod export_ranges;
 pub mod inspect;
 pub mod inspect_preflop;
 pub mod serve;

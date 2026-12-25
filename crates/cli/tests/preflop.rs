@@ -454,3 +454,181 @@ fn a_slow_run_writes_its_timed_checkpoints_on_time() {
         .collect();
     assert_eq!(strategies, expected);
 }
+
+#[test]
+fn export_ranges_writes_a_checked_range_file_for_every_heads_up_line_a_solve_reaches() {
+    let dir = scratch("export-ranges");
+    let checkpoints = dir.join("run");
+    solver(&[
+        "solve-preflop",
+        "--config",
+        "hu",
+        "--categories",
+        "--iterations",
+        "20000",
+        "--threads",
+        "1",
+        "--report-every",
+        "10000",
+        "--checkpoint-every",
+        "10000",
+        "--checkpoint-dir",
+        arg(&checkpoints),
+    ])
+    .succeeded();
+    let newest = checkpoints.join("strategy-000000020000.json.zst");
+    let config = pk_game::GameConfig::load(common::root().join("configs/hu.toml")).unwrap();
+
+    // Every formation, from the newest strategy file in the folder.
+    let out = dir.join("ranges");
+    let run = solver(&[
+        "export-ranges",
+        "--config",
+        "hu",
+        "--all",
+        "--checkpoint-dir",
+        arg(&checkpoints),
+        "--out",
+        arg(&out),
+    ])
+    .succeeded();
+    assert!(value(&run, "Strategy").starts_with("20,000 iterations, seed 1, from "));
+    assert!(value(&run, "Strategy").ends_with("strategy-000000020000.json.zst"));
+    assert!(value(&run, "Out").starts_with("7 range files in "));
+    let files = out.join("hu");
+    let mut names: Vec<String> = std::fs::read_dir(&files)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "BB_vs_BTN_3BP.toml",
+            "BB_vs_BTN_4BP.toml",
+            "BB_vs_BTN_LP.toml",
+            "BB_vs_BTN_SRP.toml",
+            "BTN_vs_BB_3BP.toml",
+            "BTN_vs_BB_4BP.toml",
+            "BTN_vs_BB_SRP.toml",
+        ]
+    );
+    let srp = pk_game::RangeFile::load(files.join("BTN_vs_BB_SRP.toml")).unwrap();
+    srp.check(&config).unwrap();
+    assert_eq!(
+        (
+            srp.config.as_str(),
+            srp.formation.as_str(),
+            srp.line.as_str()
+        ),
+        ("hu", "BTN_vs_BB_SRP", "BTN r2.5, BB c")
+    );
+    assert_eq!((srp.pot, srp.effective_stack), (500, 9750));
+    assert_eq!(
+        srp.source,
+        "exported from strategy-000000020000.json.zst, 20000 iterations, seed 1"
+    );
+    // The BB's weight of a class is its probability of calling the open, as the file holds it.
+    let strategy = pk_preflop::StrategyFile::load(&newest).unwrap();
+    let open = strategy.node("BTN r2.5").unwrap();
+    let root = strategy.node("").unwrap();
+    let call = open.actions.iter().position(|a| a.token == "c").unwrap();
+    let raise = root.actions.iter().position(|a| a.token == "r2.5").unwrap();
+    for class in pk_core::HandClass::all() {
+        let combo = class.combos().next().unwrap();
+        let bb_weight = open.strategy[class.index()][call] as f32;
+        let btn_weight = root.strategy[class.index()][raise] as f32;
+        assert_eq!(srp.oop.range.weight(combo).to_bits(), bb_weight.to_bits());
+        assert_eq!(srp.ip.range.weight(combo).to_bits(), btn_weight.to_bits());
+    }
+    for name in &names {
+        pk_game::RangeFile::load(files.join(name))
+            .unwrap()
+            .check(&config)
+            .unwrap();
+    }
+
+    // One formation, from a named file, and in any case: the same file.
+    let single = dir.join("single");
+    solver(&[
+        "export-ranges",
+        "--config",
+        "hu",
+        "--formation",
+        "btn_vs_bb_srp",
+        "--strategy",
+        arg(&newest),
+        "--out",
+        arg(&single),
+    ])
+    .succeeded();
+    assert_eq!(
+        std::fs::read_to_string(single.join("hu/BTN_vs_BB_SRP.toml")).unwrap(),
+        std::fs::read_to_string(files.join("BTN_vs_BB_SRP.toml")).unwrap()
+    );
+    assert_eq!(std::fs::read_dir(single.join("hu")).unwrap().count(), 1);
+
+    // The listing needs no strategy.
+    let list = solver(&["export-ranges", "--config", "hu", "--list"]).succeeded();
+    assert_eq!(value(&list, "Formations"), "7 lines reach a heads-up flop");
+    list.prints(&["BTN_vs_BB_SRP: 5bb pot, 97.5bb behind, `BTN r2.5, BB c`"]);
+
+    // What is refused.
+    let message = solver(&[
+        "export-ranges",
+        "--config",
+        "hu",
+        "--formation",
+        "CO_vs_BB_SRP",
+        "--strategy",
+        arg(&newest),
+    ])
+    .failed(1);
+    assert!(
+        message.contains("config HU has no formation `CO_vs_BB_SRP`; `solver export-ranges --config hu --list` lists its 7 formations"),
+        "{message}"
+    );
+    let message = solver(&["export-ranges", "--config", "hu", "--all"]).failed(1);
+    assert!(message.contains("give the strategy"), "{message}");
+    let message = solver(&[
+        "export-ranges",
+        "--config",
+        "hu",
+        "--all",
+        "--strategy",
+        arg(&newest),
+        "--out",
+        "reference/ranges",
+    ])
+    .failed(1);
+    assert!(message.contains("is inside reference/"), "{message}");
+    // A strategy of another config.
+    let message = solver(&[
+        "export-ranges",
+        "--config",
+        "a",
+        "--all",
+        "--strategy",
+        arg(&newest),
+        "--out",
+        arg(&dir.join("a")),
+    ])
+    .failed(1);
+    assert!(
+        message.contains("the strategy file is not of this config's preflop tree"),
+        "{message}"
+    );
+    let empty = dir.join("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    let message = solver(&[
+        "export-ranges",
+        "--config",
+        "hu",
+        "--all",
+        "--checkpoint-dir",
+        arg(&empty),
+    ])
+    .failed(1);
+    assert!(message.contains("holds no strategy file"), "{message}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
