@@ -561,7 +561,7 @@ fn decision(
                 combos,
                 share: class.share,
                 frequencies: class.frequencies,
-                ev: (total > 0.0).then(|| sum / total),
+                ev: (total > 0.0).then_some(sum / total),
             }
         })
         .collect();

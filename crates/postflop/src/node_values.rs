@@ -210,7 +210,7 @@ impl Walk<'_> {
                 .zip(&met)
                 .zip(possible)
                 .map(|((&q, &m), &possible)| {
-                    (possible && total > 0.0 && m > ZERO_REACH * total).then(|| q / m)
+                    (possible && total > 0.0 && m > ZERO_REACH * total).then_some(q / m)
                 })
                 .collect();
             out(node, evs);
