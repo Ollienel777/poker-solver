@@ -16,9 +16,37 @@ fn heads_up() -> Game {
 /// Config A at a 4-handed table, SB, BB, CO and BTN: small enough to build, and with preflop
 /// lines that share a postflop tree.
 pub(crate) fn four_handed() -> GameConfig {
+    config_a(4, "100.0")
+}
+
+/// Config A at `players` seats and a stack of `stack_bb` big blinds. Configs C and D post a
+/// straddle from UTG, so only A and B load at 3 seats.
+fn config_a(players: usize, stack_bb: &str) -> GameConfig {
     let path = format!("{}/../../configs/a.toml", env!("CARGO_MANIFEST_DIR"));
     let text = std::fs::read_to_string(&path).unwrap();
-    GameConfig::from_toml(&text.replacen("players = 8", "players = 4", 1)).unwrap()
+    let text = text
+        .replacen("players = 8", &format!("players = {players}"), 1)
+        .replacen("stack_bb = 100.0", &format!("stack_bb = {stack_bb}"), 1);
+    GameConfig::from_toml(&text).unwrap()
+}
+
+/// Config A at a 3-handed table, SB, BB and BTN, with 100bb stacks and its rake: 5%, capped at
+/// 6bb, no flop no drop. No preflop raise goes all-in, so every 3-way pot is played postflop.
+pub(crate) fn three_handed() -> GameConfig {
+    config_a(3, "100.0")
+}
+
+/// As [`three_handed`] with 10bb stacks: a 3-bet goes all-in, so three players can be all-in
+/// before the flop.
+pub(crate) fn three_handed_short() -> GameConfig {
+    config_a(3, "10.0")
+}
+
+/// `config` without rake.
+pub(crate) fn rake_free(mut config: GameConfig) -> GameConfig {
+    config.rake.percent = 0.0;
+    config.rake.cap = 0;
+    config
 }
 
 /// Two lines of the 4-handed game that reach the same flop: a 2.5bb open called by the BB, the
@@ -137,6 +165,8 @@ fn rows_are_laid_out_in_preorder_with_no_gap_or_overlap() {
         heads_up(),
         Game::new(&load("hu"), [3, 7, 11], Game::DEFAULT_MAX_MEMORY).unwrap(),
         Game::new(&four_handed(), [3, 7, 11], Game::DEFAULT_MAX_MEMORY).unwrap(),
+        Game::new(&three_handed(), [3, 7, 11], Game::DEFAULT_MAX_MEMORY).unwrap(),
+        Game::new(&three_handed_short(), [3, 7, 11], Game::DEFAULT_MAX_MEMORY).unwrap(),
     ] {
         let (mut regrets, mut strategy) = (0, 0);
         for (index, node) in game.nodes().iter().enumerate() {
@@ -213,6 +243,13 @@ fn the_estimate_is_what_the_game_holds() {
     for game in [
         heads_up(),
         Game::new(&four_handed(), [200, 200, 200], Game::DEFAULT_MAX_MEMORY).unwrap(),
+        Game::new(&three_handed(), [200, 200, 200], Game::DEFAULT_MAX_MEMORY).unwrap(),
+        Game::new(
+            &three_handed_short(),
+            [200, 200, 200],
+            Game::DEFAULT_MAX_MEMORY,
+        )
+        .unwrap(),
     ] {
         let size = *game.size();
         assert_eq!(size.nodes, game.nodes.len() as u64);
@@ -295,8 +332,18 @@ fn every_end(game: &Game) -> Vec<Terminal> {
 
 #[test]
 fn every_terminal_pays_minus_the_rake_over_all_seats() {
-    // Heads-up with no rake, and 4-handed with config A's: 5%, capped at 6bb.
-    for config in [load("hu"), four_handed()] {
+    // Heads-up with no rake; 4-handed and 3-handed with config A's, 5% capped at 6bb; and the
+    // 3-handed games without rake, where every end sums to exactly 0.
+    let configs = [
+        load("hu"),
+        four_handed(),
+        three_handed(),
+        three_handed_short(),
+        rake_free(three_handed()),
+        rake_free(three_handed_short()),
+    ];
+    for config in configs {
+        let rake_free = config.rake.percent == 0.0;
         let game = Game::new(&config, [4, 4, 4], Game::DEFAULT_MAX_MEMORY).unwrap();
         let seats = game.seats();
         let ends = every_end(&game);
@@ -312,16 +359,33 @@ fn every_terminal_pays_minus_the_rake_over_all_seats() {
                 .collect();
             for terminal in &ends {
                 let sum: f64 = (0..seats).map(|s| game.payoff(terminal, s, &ranks)).sum();
-                let pot: Chips = terminal.put_in.iter().sum();
+                let put_in = &terminal.put_in[..seats];
+                let pot: Chips = put_in.iter().sum();
+                // A fold's winner gets back what nobody called, unraked: the part of its bet
+                // over the most any other seat put in.
+                let uncalled = match terminal.kind {
+                    TerminalKind::Fold { winner } => {
+                        let winner = winner as usize;
+                        let most = (0..seats)
+                            .filter(|&s| s != winner)
+                            .map(|s| put_in[s])
+                            .max()
+                            .unwrap();
+                        put_in[winner].saturating_sub(most)
+                    }
+                    TerminalKind::Showdown => 0,
+                };
                 let rake = if terminal.raked {
-                    rake_on(f64::from(pot), &game.config().rake)
+                    rake_on(f64::from(pot - uncalled), &game.config().rake)
                 } else {
                     0.0
                 };
-                // A fold's uncalled chips are not raked, so the rake can be less.
-                assert!(sum <= 1e-9 && sum >= -rake - 1e-9, "{terminal:?}: {sum}");
-                if terminal.kind == TerminalKind::Showdown {
-                    assert!((sum + rake).abs() < 1e-9, "{terminal:?}: {sum}");
+                assert!(
+                    (sum + rake).abs() < 1e-9,
+                    "{terminal:?}: {sum}, rake {rake}"
+                );
+                if rake_free {
+                    assert_eq!(sum, 0.0, "{terminal:?}");
                 }
             }
         }
@@ -617,4 +681,133 @@ fn without_no_flop_no_drop_a_fold_before_the_flop_is_raked() {
         assert!((game.payoff(terminal, 0, &ranks) - big_blind).abs() < 1e-9);
         assert_eq!(game.payoff(terminal, 1, &ranks), -50.0);
     }
+}
+
+#[test]
+fn the_3_handed_game_seats_sb_bb_and_the_button() {
+    let game = Game::new(&three_handed(), [9, 9, 9], Game::DEFAULT_MAX_MEMORY).unwrap();
+    assert_eq!(game.seats(), 3);
+    assert_eq!(
+        game.preflop_tree().positions(),
+        &[Position::Sb, Position::Bb, Position::Btn]
+    );
+    // The button acts first before the flop, then the SB, then the BB.
+    let root = decision(&game, Game::ROOT);
+    assert_eq!((root.round, root.actor), (Round::Preflop, 2));
+    assert_eq!(decision(&game, at(&game, "BTN r2.5")).actor, 0);
+    assert_eq!(decision(&game, at(&game, "BTN r2.5, SB c")).actor, 1);
+    assert_eq!(decision(&game, at(&game, "BTN f")).actor, 0);
+    // Three players see some flops, and only the 3-way game's own trees have three players.
+    let size = *game.size();
+    assert!(size.preflop.flops[3] > 0, "{size:?}");
+    assert_eq!(size.preflop.flops[4..].iter().sum::<usize>(), 0);
+    // A limped-in 3-way pot after the button's open: all three see the flop with 2.5bb each,
+    // and after it the SB, seat 0, is the tree's player 0 and acts first, then the BB, then the
+    // button.
+    let (line, child) = flop(&game, "BTN r2.5, SB c, BB c");
+    let line = game.line(line);
+    assert_eq!((line.players, &line.seats[..3]), (3, &[0, 1, 2][..]));
+    assert_eq!(&line.put_in[..3], &[250, 250, 250]);
+    assert_eq!(line.put_in[3..], [0; MAX_SEATS - 3]);
+    let first = decision(&game, child);
+    assert_eq!((first.round, first.actor), (Round::Flop, 0));
+    assert_eq!(line.seat(first.actor), 0);
+    // The BB folds and the SB and the button see the flop: the SB is player 0 and the button
+    // player 1, and the BB's 1bb is dead.
+    let (line, _) = flop(&game, "BTN r2.5, SB c, BB f");
+    let line = game.line(line);
+    assert_eq!((line.players, &line.seats[..2]), (2, &[0, 2][..]));
+    assert_eq!(&line.put_in[..3], &[250, 100, 250]);
+
+    // At 10bb there is no 3-way flop after a 3-bet, but three players can be all-in.
+    let short = Game::new(&three_handed_short(), [9, 9, 9], Game::DEFAULT_MAX_MEMORY).unwrap();
+    let Node::Terminal { index } = short.node(at(&short, "BTN r2.5, SB a, BB c, BTN c")) else {
+        panic!("three all-ins end the preflop");
+    };
+    let all_in = short.terminal(index);
+    assert_eq!(
+        (all_in.kind, all_in.raked, all_in.in_hand),
+        (TerminalKind::Showdown, true, 0b111)
+    );
+    assert_eq!(&all_in.put_in[..3], &[1000, 1000, 1000]);
+    assert!(
+        short
+            .terminals()
+            .iter()
+            .any(|t| t.in_hand.count_ones() == 3)
+    );
+}
+
+/// The payoff of each seat at a preflop terminal of `game`, found by `path`, when the seats
+/// hold `strengths`: 0 the weakest, 2 the best, as `every_terminal_pays…` ranks them.
+fn pays_at(game: &Game, path: &str, strengths: [usize; 3]) -> [f64; 3] {
+    let Node::Terminal { index } = game.node(at(game, path)) else {
+        panic!("`{path}` does not end the hand before the flop");
+    };
+    pays(game, game.terminal(index), strengths)
+}
+
+fn pays(game: &Game, terminal: &Terminal, strengths: [usize; 3]) -> [f64; 3] {
+    let ranks = strengths
+        .map(|s| evaluate(cards(["2c3d4h6s8c", "AsAh2c3d7h", "AsAhAd3c7h"][s])))
+        .to_vec();
+    std::array::from_fn(|seat| game.payoff(terminal, seat, &ranks))
+}
+
+#[test]
+fn three_way_showdowns_split_the_pot_among_the_best_hands() {
+    // Seats are SB, BB, BTN. Each case is worked by hand from config A's rake, 5% capped at
+    // 6bb: the best hands split the pot less the rake, and every other seat loses what it put
+    // in.
+    let short = Game::new(&three_handed_short(), [1, 1, 1], Game::DEFAULT_MAX_MEMORY).unwrap();
+    // All three all-in for 10bb: a 30bb pot, 1.5bb raked, 28.5bb to share.
+    let all_in = "BTN r2.5, SB a, BB c, BTN c";
+    // A three-way tie: 9.5bb back to each.
+    assert_eq!(pays_at(&short, all_in, [1, 1, 1]), [-50.0, -50.0, -50.0]);
+    // The SB and the button tie and the BB is worse: 14.25bb each.
+    assert_eq!(pays_at(&short, all_in, [2, 0, 2]), [425.0, -1000.0, 425.0]);
+    // The BB alone: all 28.5bb.
+    assert_eq!(
+        pays_at(&short, all_in, [0, 2, 1]),
+        [-1000.0, 1850.0, -1000.0]
+    );
+    // The button opens and folds to the SB's all-in, which the BB calls: a 22.5bb pot with the
+    // button's 2.5bb dead in it, 1.125bb raked. The SB and BB tie, 10.6875bb each, and the
+    // button's hand, the best of the three, is not read.
+    let folded = "BTN r2.5, SB a, BB c, BTN f";
+    assert_eq!(pays_at(&short, folded, [1, 1, 2]), [68.75, 68.75, -250.0]);
+    assert_eq!(
+        pays_at(&short, folded, [0, 1, 2]),
+        [-1000.0, 1137.5, -250.0]
+    );
+
+    // At 100bb, the 3-way pot of 2.5bb each checked down after the flop: 7.5bb, 0.375bb raked.
+    let game = Game::new(&three_handed(), [1, 1, 1], Game::DEFAULT_MAX_MEMORY).unwrap();
+    let (line, _) = flop(&game, "BTN r2.5, SB c, BB c");
+    let checked_down = game.line(line).terminal(&PostflopTerminal {
+        outcome: AbstractOutcome::Showdown,
+        in_hand: 0b111,
+        put_in: [0; MAX_SEATS],
+    });
+    assert_eq!(checked_down.in_hand, 0b111);
+    assert_eq!(&checked_down.put_in[..3], &[250, 250, 250]);
+    assert_eq!(pays(&game, &checked_down, [2, 2, 2]), [-12.5, -12.5, -12.5]);
+    assert_eq!(
+        pays(&game, &checked_down, [1, 0, 1]),
+        [106.25, -250.0, 106.25]
+    );
+    assert_eq!(
+        pays(&game, &checked_down, [0, 0, 2]),
+        [-250.0, -250.0, 462.5]
+    );
+
+    // Without rake, a three-way tie gives everyone their chips back.
+    let free = Game::new(
+        &rake_free(three_handed_short()),
+        [1, 1, 1],
+        Game::DEFAULT_MAX_MEMORY,
+    )
+    .unwrap();
+    assert_eq!(pays_at(&free, all_in, [1, 1, 1]), [0.0, 0.0, 0.0]);
+    assert_eq!(pays_at(&free, all_in, [2, 2, 0]), [500.0, 500.0, -1000.0]);
 }

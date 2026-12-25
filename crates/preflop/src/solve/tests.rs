@@ -5,7 +5,10 @@ use pk_game::GameConfig;
 
 use super::*;
 use crate::abstraction::{FNV_OFFSET, HandCategories, fnv1a};
-use crate::game::tests::{BTN_OPEN, CO_OPEN, at, flop, four_handed};
+use crate::game::tests::{
+    BTN_OPEN, CO_OPEN, at, flop, four_handed, rake_free, three_handed, three_handed_short,
+};
+use crate::game::{Terminal, TerminalKind, rake_on};
 
 fn load(name: &str) -> GameConfig {
     let path = format!("{}/../../configs/{name}.toml", env!("CARGO_MANIFEST_DIR"));
@@ -353,4 +356,229 @@ fn a_deadline_stops_the_run_between_iterations_and_the_run_carries_on() {
     assert_eq!(threaded.iterations(), ran);
     // With no deadline it runs them all.
     assert_eq!(threaded.run_until(500, 4, None), 500);
+}
+
+/// The 3-handed games, SB, BB and button: at 100bb, where three players can see a flop, and at
+/// 10bb, where they can be all-in before it; with config A's rake and without.
+fn three_handed_games() -> Vec<Game> {
+    [
+        three_handed(),
+        three_handed_short(),
+        rake_free(three_handed()),
+        rake_free(three_handed_short()),
+    ]
+    .iter()
+    .map(|config| Game::new(config, [9, 9, 9], Game::DEFAULT_MAX_MEMORY).unwrap())
+    .collect()
+}
+
+#[test]
+fn a_3_handed_solve_is_the_same_bits_every_time_and_in_pieces() {
+    for game in &three_handed_games()[..2] {
+        let run = |seed: u64, pieces: &[u64]| {
+            let mut solver = Solver::new(game, &HandCategories, params(seed)).unwrap();
+            for &piece in pieces {
+                solver.run(piece, 1);
+            }
+            assert_eq!(solver.iterations(), pieces.iter().sum::<u64>());
+            (solver.regrets(), solver.strategy_sums())
+        };
+        let whole = run(4, &[1_000]);
+        assert_eq!(whole, run(4, &[1_000]));
+        // Pieces that end inside an epoch, on an epoch's end, and past the discounted epochs.
+        assert_eq!(whole, run(4, &[100, 200, 250, 450]));
+        assert_ne!(whole, run(5, &[1_000]));
+        assert!(whole.0.iter().any(|&r| r != 0));
+        assert!(whole.1.iter().all(|&s| s >= 0.0) && whole.1.iter().any(|&s| s > 0.0));
+    }
+}
+
+#[test]
+fn every_preflop_row_of_a_3_handed_solve_is_a_distribution() {
+    for game in &three_handed_games()[..2] {
+        let mut solver = Solver::new(game, &HandCategories, params(6)).unwrap();
+        solver.run(1_000, 1);
+        let mut out = [0.0; MAX_ACTIONS];
+        for &(_, index) in game.preflop_decisions() {
+            let Node::Decision(decision) = game.node(index) else {
+                unreachable!()
+            };
+            let k = decision.actions as usize;
+            for class in 0..NUM_CLASSES {
+                for average in [true, false] {
+                    if average {
+                        solver.average_strategy(&decision, class, &mut out[..k]);
+                    } else {
+                        solver.current_strategy(&decision, class, &mut out[..k]);
+                    }
+                    assert!(out[..k].iter().all(|&p| (0.0..=1.0).contains(&p)));
+                    let sum: f64 = out[..k].iter().sum();
+                    assert!((sum - 1.0).abs() < 1e-9, "{decision:?} {class}: {sum}");
+                }
+            }
+        }
+    }
+}
+
+/// The rake `game` takes at `terminal`, worked out apart from [`Game::payoff`]: on the whole
+/// pot at a showdown, and at a fold on the pot less the winner's bet that nobody called.
+fn rake_at(game: &Game, terminal: &Terminal) -> f64 {
+    if !terminal.raked {
+        return 0.0;
+    }
+    let put_in = &terminal.put_in[..game.seats()];
+    let pot: u32 = put_in.iter().sum();
+    let uncalled = match terminal.kind {
+        TerminalKind::Fold { winner } => {
+            let winner = winner as usize;
+            let most = (0..put_in.len())
+                .filter(|&s| s != winner)
+                .map(|s| put_in[s])
+                .max()
+                .unwrap();
+            put_in[winner].saturating_sub(most)
+        }
+        TerminalKind::Showdown => 0,
+    };
+    rake_on(f64::from(pot - uncalled), &game.config().rake)
+}
+
+/// What a fixed deal is worth when every seat plays its current strategy, walked exactly.
+#[derive(Debug, Default)]
+struct Exact {
+    /// Each seat's expected payoff.
+    values: [f64; MAX_SEATS],
+    /// The expected rake.
+    rake: f64,
+    /// The probability of a showdown of three or more players, before the flop and after it.
+    multiway_all_in: f64,
+    multiway_showdown: f64,
+}
+
+/// Adds to `out` what the end of the hand below `node` is worth, reached with probability
+/// `reach`, on `line` after the flop: every action of every decision followed, weighted by
+/// its actor's current strategy for its class or bucket in `deal`.
+fn exact(
+    solver: &Solver,
+    node: u32,
+    line: Option<&Line>,
+    deal: &Deal,
+    reach: f64,
+    out: &mut Exact,
+) {
+    let game = solver.game();
+    let end = |terminal: &Terminal, out: &mut Exact| {
+        for (seat, value) in out.values[..game.seats()].iter_mut().enumerate() {
+            *value += reach * game.payoff(terminal, seat, &deal.ranks);
+        }
+        out.rake += reach * rake_at(game, terminal);
+        let multiway =
+            terminal.kind == TerminalKind::Showdown && terminal.in_hand.count_ones() >= 3;
+        if multiway && line.is_none() {
+            out.multiway_all_in += reach;
+        } else if multiway {
+            out.multiway_showdown += reach;
+        }
+    };
+    match game.node(node) {
+        Node::Terminal { index } => end(game.terminal(index), out),
+        Node::PostflopTerminal { index } => {
+            end(&line.unwrap().terminal(game.postflop_terminal(index)), out);
+        }
+        Node::Chance { child } => exact(solver, child, line, deal, reach, out),
+        Node::Flop { line, child } => exact(solver, child, Some(game.line(line)), deal, reach, out),
+        Node::Decision(decision) => {
+            let actor = line.map_or(decision.actor, |line| line.seat(decision.actor)) as usize;
+            let k = decision.actions as usize;
+            let mut strategy = [0.0; MAX_ACTIONS];
+            solver.current_strategy(&decision, deal.row(&decision, actor), &mut strategy[..k]);
+            for (a, &child) in game.children(&decision).iter().enumerate() {
+                if strategy[a] > 0.0 {
+                    exact(solver, child, line, deal, reach * strategy[a], out);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_solved_3_handed_game_conserves_chips_under_play() {
+    // After a short solve, each of 200 fixed deals walked exactly at every seat's current
+    // strategy: the seats' expected payoffs sum to 0 without rake, and to minus the expected
+    // rake with it, and 3-way showdowns are reached.
+    for game in three_handed_games() {
+        let mut solver = Solver::new(&game, &HandCategories, params(8)).unwrap();
+        solver.run(2_000, 1);
+        let mut rng = ChaCha8Rng::seed_from_u64(21);
+        let (mut all_in, mut showdown) = (0.0, 0.0);
+        for _ in 0..200 {
+            let deal = Deal::draw(&mut rng, 3, Some(&HandCategories));
+            let mut out = Exact::default();
+            exact(&solver, Game::ROOT, None, &deal, 1.0, &mut out);
+            let sum: f64 = out.values.iter().sum();
+            assert!((sum + out.rake).abs() < 1e-9, "{out:?}");
+            if game.config().rake.percent == 0.0 {
+                assert_eq!(out.rake, 0.0);
+            }
+            all_in += out.multiway_all_in;
+            showdown += out.multiway_showdown;
+        }
+        if game.config().stack == 1_000 {
+            assert!(all_in > 0.0, "no 3-way all-in is reached");
+        } else {
+            assert!(showdown > 0.0, "no 3-way showdown is reached");
+        }
+    }
+}
+
+#[test]
+fn a_3_handed_regret_pass_is_an_unbiased_estimate_of_its_seats_value() {
+    // The regret pass of each seat follows all of its own actions and samples the other two
+    // seats' current strategies, so over many draws its mean is the seat's exact value. On
+    // fixed deals with seeded draws, each seat's mean is within 4 standard errors of it.
+    let (mut checks, mut varied) = (0, 0);
+    for game in &three_handed_games()[..2] {
+        let mut solver = Solver::new(game, &HandCategories, params(9)).unwrap();
+        solver.run(1_000, 1);
+        let mut deals = ChaCha8Rng::seed_from_u64(31);
+        for _ in 0..3 {
+            let deal = Deal::draw(&mut deals, 3, Some(&HandCategories));
+            let mut out = Exact::default();
+            exact(&solver, Game::ROOT, None, &deal, 1.0, &mut out);
+            let draws = 10_000;
+            let mut pending = Pending::new();
+            for (seat, &expected) in out.values[..3].iter().enumerate() {
+                let mut rng = ChaCha8Rng::seed_from_u64(41 + seat as u64);
+                let values: Vec<f64> = (0..draws)
+                    .map(|_| {
+                        let value = solver.regret_walk(
+                            Game::ROOT,
+                            seat,
+                            None,
+                            &deal,
+                            &mut rng,
+                            &mut pending,
+                        );
+                        pending.clear();
+                        value
+                    })
+                    .collect();
+                let mean = values.iter().sum::<f64>() / draws as f64;
+                let variance =
+                    values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (draws - 1) as f64;
+                let error = (variance / draws as f64).sqrt();
+                assert!(
+                    (mean - expected).abs() <= 4.0 * error + 1e-9,
+                    "seat {seat}: mean {mean}, exact {expected}, standard error {error}"
+                );
+                checks += 1;
+                if error > 0.0 {
+                    varied += 1;
+                }
+            }
+        }
+    }
+    // Where the other seats' strategies are pure on a deal, every draw is the exact value; the
+    // check has teeth only where they vary, which is most of the time.
+    assert!(varied * 3 >= checks * 2, "{varied} of {checks} vary");
 }
