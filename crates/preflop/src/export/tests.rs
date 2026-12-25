@@ -171,6 +171,24 @@ fn a_file_of_another_format_or_damaged_is_refused() {
     let other_solver = Solver::new(&four, &HandCategories, SolveParams::default()).unwrap();
     let error = change_since(&path, &other_solver).unwrap_err();
     assert!(matches!(error, StrategyError::Different { .. }), "{error}");
+    // A file of the same config with a decision fewer or a decision more than the solve's: the
+    // first matches the solve as far as it goes, and must still be refused, not measured over
+    // the decisions it has.
+    let whole = StrategyFile::of(&solver);
+    let mut fewer = whole.clone();
+    fewer.nodes.pop();
+    let mut more = whole.clone();
+    more.nodes.push(whole.nodes.last().unwrap().clone());
+    for (name, file) in [("fewer", fewer), ("more", more)] {
+        let path = dir.join(format!("{name}.json.zst"));
+        file.save(&path).unwrap();
+        let error = change_since(&path, &solver).unwrap_err();
+        assert!(
+            matches!(error, StrategyError::Different { .. }),
+            "{name}: {error}"
+        );
+    }
+    assert!(change_since(&path, &solver).is_ok());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -402,6 +420,20 @@ fn strategies_of_different_games_are_not_compared() {
     c.nodes[1].path = "BTN r3".to_string();
     let error = distance(&a, &c).unwrap_err().to_string();
     assert!(error.contains("`BTN r2`"), "{error}");
+}
+
+#[test]
+fn a_decision_out_of_pre_order_is_refused_rather_than_counted_as_unreached() {
+    // A response listed before the decision it answers: its parent is not on the line yet.
+    let mut a = toy([0.75, 0.25], [1.0, 0.0]);
+    let mut b = toy([0.75, 0.25], [0.0, 1.0]);
+    a.nodes.swap(0, 1);
+    b.nodes.swap(0, 1);
+    let error = distance(&a, &b).unwrap_err().to_string();
+    assert!(
+        error.contains("does not follow its parent in pre-order"),
+        "{error}"
+    );
 }
 
 #[test]

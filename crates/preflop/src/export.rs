@@ -32,7 +32,7 @@
 //! each decision from the solver as it serializes it and passes the text through zstd 64 kB at a
 //! time, under a temporary name that is synced and then renamed, as a checkpoint is; and
 //! [`change_since`] reads a file a decision at a time against a solver's strategy. At 8 players
-//! the whole strategy would be about a gigabyte of small vectors, so neither ever holds it.
+//! the whole strategy would be about 1.4 GB of small vectors, so neither ever holds it.
 //! [`StrategyFile::load`] reads a whole file into memory, for the commands that show one, and
 //! also reads the plain `strategy-NNNNNNNNNNNN.json` that solves wrote before the file was
 //! compressed: the content is the same, and `float_roundtrip` reads every number back to the bit.
@@ -505,8 +505,10 @@ impl Accumulator {
     }
 
     /// Adds the next decision in pre-order, `x` of one strategy and `y` of the other, of one
-    /// path and one list of actions.
-    fn add(&mut self, x: &NodeStrategy, y: &NodeStrategy) {
+    /// path and one list of actions. A decision whose parent is not on the line to the last one
+    /// seen is out of pre-order, as no file the solver writes is, and is refused rather than
+    /// counted as unreached.
+    fn add(&mut self, x: &NodeStrategy, y: &NodeStrategy) -> Result<(), StrategyError> {
         let first = self.seen == 0;
         self.seen += 1;
         // The reach and the seats' ranges at this decision, from its parent's frame.
@@ -533,13 +535,13 @@ impl Accumulator {
             })
         };
         let Some((reach, ranges)) = found else {
-            // A decision no line from the root leads to counts nothing.
-            self.total += 0.0;
-            self.weighted += 0.0;
-            if let Some(nodes) = &mut self.nodes {
-                nodes.push((String::new(), 0.0, 0.0));
-            }
-            return;
+            return Err(StrategyError::Different {
+                reason: format!(
+                    "`{}` does not follow its parent in pre-order, as the decisions of a \
+                     strategy file do",
+                    x.path
+                ),
+            });
         };
         let range = ranges
             .get(&x.actor)
@@ -583,6 +585,7 @@ impl Accumulator {
             ranges,
             children,
         });
+        Ok(())
     }
 
     fn mean(&self) -> f64 {
@@ -624,7 +627,7 @@ pub fn distance(a: &StrategyFile, b: &StrategyFile) -> Result<Distance, Strategy
     }
     let mut accumulator = Accumulator::new(true);
     for (x, y) in a.nodes.iter().zip(&b.nodes) {
-        accumulator.add(x, y);
+        accumulator.add(x, y)?;
     }
     Ok(Distance {
         mean: accumulator.mean(),
@@ -778,7 +781,10 @@ pub fn change_since(path: &Path, solver: &Solver) -> Result<Change, StrategyErro
             different = Some(error);
             return Err("a different game".to_string());
         }
-        accumulator.add(&node, &ours);
+        if let Err(error) = accumulator.add(&node, &ours) {
+            different = Some(error);
+            return Err("a decision out of pre-order".to_string());
+        }
         Ok(())
     });
     if let Some(error) = different {
