@@ -11,9 +11,9 @@ The backlog lives in GitHub Issues: `gh issue list --milestone "M1 · Foundation
 
 ## Working rules
 
-- **Work one milestone at a time.** A milestone's build issues are blocked by the previous milestone's `type: gate` issue. Plan the milestone from its issues and wait for approval before writing code.
+- **Work one milestone at a time.** A milestone's build issues are blocked by the previous milestone's `type: gate` issue, unless DECISIONS.md records that the order bends (M8 starts before the M7 gate closes, D29). A ticket is approved when the owner labels it `loop-ok`.
 - **Gates close only when every acceptance test in them passes.** For slow tests, paste the output into the gate issue.
-- **One branch and PR per milestone, one commit per issue.** The commit message names its issue, and the PR body closes them all with `Closes #N`.
+- **One branch and PR per ticket** (D30). The harness build loop (`.claude/harness/profile.md`) builds each `loop-ok` ticket on a branch named `type/NUM-slug`, reviews it, and merges it once its review and CI settle. The PR body closes its ticket with `Closes #N`, and each commit message names it. Changes to `CLAUDE.md`, `.claude/` and `.github/` are the owner's to merge.
 - **Correctness before speed.** Optimize nothing until its test passes and a benchmark shows it matters. Perf PRs post before/after numbers.
 - **Tests come with the code**, and you run them before saying something is done. Slow tests are marked `#[ignore = "slow"]`.
 - **Never copy code from AGPL solvers** (postflop-solver, TexasSolver). Use them only as external binaries for comparison. Implement algorithms from papers and cite the paper in a doc comment.
@@ -44,4 +44,4 @@ The toolchain is stable Rust, set in `rust-toolchain.toml`. On Windows, use the 
 
 ## Starting a session
 
-Use this prompt: "Read CLAUDE.md, then plan the next open milestone from its GitHub issues and wait for approval."
+To plan by hand: "Read CLAUDE.md, then plan the next open milestone from its GitHub issues and wait for approval." To work the approved tickets unattended, start a session in the main checkout and run `/harness:build-loop`.

@@ -10,6 +10,14 @@
 *.pksol
 *.ckpt
 
+# The harness loop's run state (its profile, .claude/harness/profile.md, is committed)
+/.claude/harness/log.md
+/.claude/harness/status.md
+/.claude/harness/runs/
+/.claude/harness/cloud-jobs.json
+/.claude/harness/cloud-pool.json
+/.claude/harness/cloud.lock
+
 # Local
 .env
 .DS_Store
