@@ -210,7 +210,7 @@ pub fn check_json_decision(
                 sum += w * ev;
             }
         }
-        let expected = (total > 0.0).then(|| sum / total);
+        let expected = (total > 0.0).then_some(sum / total);
         assert_eq!(cell["ev"].as_f64(), expected, "{class}");
     }
 

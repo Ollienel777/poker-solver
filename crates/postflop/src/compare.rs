@@ -977,7 +977,7 @@ impl At {
                 weight += w;
             }
         }
-        (weight > 0.0).then(|| total / weight)
+        (weight > 0.0).then_some(total / weight)
     }
 }
 
@@ -1036,7 +1036,7 @@ fn root_classes(game: &PostflopGame, sides: [&MappedSolution; 2]) -> Vec<ClassCo
                 weight += weights[h];
             }
         }
-        (weight > 0.0).then(|| total / weight)
+        (weight > 0.0).then_some(total / weight)
     };
     a.into_iter()
         .zip(b)
