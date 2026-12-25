@@ -130,10 +130,10 @@ Every hand of the street, up to suit relabelling, goes into one of 200 buckets o
 ```bash
 target/release/solver estimate-preflop --config hu       # the game's size and memory
 target/release/solver solve-preflop --config hu --iterations 500000000
-target/release/solver inspect-preflop runs/preflop-hu/strategy-000500000000.json --node "BTN r2.5"
+target/release/solver inspect-preflop runs/preflop-hu/strategy-000500000000.json.zst --node "BTN r2.5"
 ```
 
-The game is the config's preflop tree with a small postflop tree under every line that sees a flop ([ARCHITECTURE.md](docs/ARCHITECTURE.md#preflop)). A solve prints a row every `--report-every` iterations and writes a checkpoint and a strategy file to `runs/preflop-<config>` every 20 minutes and at the end, with how far the strategy moved since the last; `--resume` carries on a killed or finished run to `--iterations` in all. On one thread a run is the same every time. `solver compare-preflop A B` gives the distance between two strategy files, such as two seeds' at the same iterations.
+The game is the config's preflop tree with a small postflop tree under every line that sees a flop ([ARCHITECTURE.md](docs/ARCHITECTURE.md#preflop)). A solve prints a row every `--report-every` iterations and writes a checkpoint and a strategy file to `runs/preflop-<config>` every 20 minutes and at the end, with how far the strategy moved since the last. Strategy files are JSON compressed with zstd, and a run keeps those beside its last two checkpoints and the first of each decade of iterations; `--resume` carries on a killed or finished run to `--iterations` in all. On one thread a run is the same every time. `solver compare-preflop A B` gives the distance between two strategy files, such as two seeds' at the same iterations.
 
 ## Docs
 

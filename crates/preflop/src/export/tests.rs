@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use pk_game::GameConfig;
 
 use super::*;
@@ -40,11 +42,306 @@ fn the_strategy_file_holds_every_preflop_decision_and_reads_back() {
             assert!((row.iter().sum::<f64>() - 1.0).abs() < 1e-9);
         }
     }
-    let path =
-        std::env::temp_dir().join(format!("pk-preflop-strategy-{}.json", std::process::id()));
+    let dir = scratch("reads-back");
+    let path = dir.join("saved.json.zst");
     file.save(&path).unwrap();
     assert_eq!(StrategyFile::load(&path).unwrap(), file);
-    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An empty folder of its own under the system's temporary folder.
+fn scratch(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("pk-preflop-export-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Config A at a 4-handed table, on hand categories: a multiway preflop tree, many lines deep.
+fn four_handed() -> Game {
+    Game::new(
+        &crate::game::tests::four_handed(),
+        [9, 9, 9],
+        Game::DEFAULT_MAX_MEMORY,
+    )
+    .unwrap()
+}
+
+/// Every number of a strategy file, as bits, so that two files compare to the bit.
+fn bits(file: &StrategyFile) -> Vec<u64> {
+    file.nodes
+        .iter()
+        .flat_map(|node| node.strategy.iter().flatten().map(|p| p.to_bits()))
+        .collect()
+}
+
+fn decompress(path: &std::path::Path) -> Vec<u8> {
+    zstd::decode_all(std::fs::File::open(path).unwrap()).unwrap()
+}
+
+#[test]
+fn a_file_written_from_the_solver_is_the_strategy_files_json_compressed_and_reads_back_to_the_bit()
+{
+    for game in [heads_up(), four_handed()] {
+        let mut solver = Solver::new(&game, &HandCategories, SolveParams::default()).unwrap();
+        solver.run(3_000, 1);
+        let dir = scratch(&format!("written-{}", game.seats()));
+        let path = StrategyFile::write(&solver, &dir).unwrap();
+        assert_eq!(path, dir.join("strategy-000000003000.json.zst"));
+        assert_eq!(
+            StrategyFile::file_name(3_000),
+            "strategy-000000003000.json.zst"
+        );
+        let file = StrategyFile::of(&solver);
+        // The same document as before the change, byte for byte, in one zstd frame.
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(bytes[..4], [0x28, 0xB5, 0x2F, 0xFD]);
+        assert_eq!(decompress(&path), serde_json::to_vec(&file).unwrap());
+        let loaded = StrategyFile::load(&path).unwrap();
+        assert_eq!(loaded, file);
+        assert_eq!(bits(&loaded), bits(&file));
+        // No temporary file is left, and saving the loaded file writes the same bytes.
+        let again = dir.join("again.json.zst");
+        loaded.save(&again).unwrap();
+        assert_eq!(decompress(&again), decompress(&path));
+        let names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            names.iter().all(|name| !name.ends_with(".tmp")),
+            "{names:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn a_plain_json_file_as_solves_wrote_before_still_loads_to_the_bit() {
+    let game = four_handed();
+    let mut solver = Solver::new(&game, &HandCategories, SolveParams::default()).unwrap();
+    solver.run(2_000, 1);
+    let file = StrategyFile::of(&solver);
+    let dir = scratch("plain");
+    // As `save` wrote it before: the whole text, uncompressed.
+    let plain = dir.join(StrategyFile::plain_file_name(2_000));
+    assert!(plain.ends_with("strategy-000000002000.json"));
+    std::fs::write(&plain, serde_json::to_string(&file).unwrap()).unwrap();
+    let loaded = StrategyFile::load(&plain).unwrap();
+    assert_eq!(bits(&loaded), bits(&file));
+    assert_eq!(loaded, file);
+    // The compressed file is found first; the plain one when it is the only one.
+    assert_eq!(StrategyFile::find_in(&dir, 2_000), Some(plain.clone()));
+    let path = StrategyFile::write(&solver, &dir).unwrap();
+    assert_eq!(StrategyFile::find_in(&dir, 2_000), Some(path));
+    assert_eq!(StrategyFile::find_in(&dir, 1_000), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_file_of_another_format_or_damaged_is_refused() {
+    let game = heads_up();
+    let mut solver = Solver::new(&game, &HandCategories, SolveParams::default()).unwrap();
+    solver.run(1_000, 1);
+    let dir = scratch("refused");
+    let mut file = StrategyFile::of(&solver);
+    file.format = 2;
+    let other = dir.join("other.json.zst");
+    file.save(&other).unwrap();
+    assert!(matches!(
+        StrategyFile::load(&other),
+        Err(StrategyError::Format { found: 2, .. })
+    ));
+    assert!(matches!(
+        change_since(&other, &solver),
+        Err(StrategyError::Format { found: 2, .. })
+    ));
+    // A compressed file cut short fails as a bad file, not as a strategy.
+    let path = StrategyFile::write(&solver, &dir).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let cut = dir.join("cut.json.zst");
+    std::fs::write(&cut, &bytes[..bytes.len() / 2]).unwrap();
+    assert!(matches!(
+        StrategyFile::load(&cut),
+        Err(StrategyError::Json { .. })
+    ));
+    assert!(change_since(&cut, &solver).is_err());
+    // A strategy of another game is not compared with the solver's.
+    let four = four_handed();
+    let other_solver = Solver::new(&four, &HandCategories, SolveParams::default()).unwrap();
+    let error = change_since(&path, &other_solver).unwrap_err();
+    assert!(matches!(error, StrategyError::Different { .. }), "{error}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The distance as it was computed before it streamed (DECISIONS P110, at 977300a): a walk of
+/// the whole tree from the root, kept here as the oracle the streamed distance must match to
+/// the bit.
+fn distance_before(a: &StrategyFile, b: &StrategyFile) -> (f64, Vec<(String, f64, f64)>) {
+    let index: HashMap<&str, usize> = a
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(i, node)| (node.path.as_str(), i))
+        .collect();
+    let combos: Vec<f64> = (0..NUM_CLASSES)
+        .map(|class| HandClass::from_index(class).num_combos() as f64)
+        .collect();
+    let mut nodes = vec![(String::new(), 0.0, 0.0); a.nodes.len()];
+    let mut stack: Vec<(usize, f64, HashMap<String, Vec<f64>>)> = vec![(0, 1.0, HashMap::new())];
+    while let Some((at, reach, ranges)) = stack.pop() {
+        let (x, y) = (&a.nodes[at], &b.nodes[at]);
+        let range = ranges
+            .get(&x.actor)
+            .cloned()
+            .unwrap_or_else(|| combos.clone());
+        let mass: f64 = range.iter().sum();
+        let mut node_distance = 0.0;
+        if mass > 0.0 {
+            for class in 0..NUM_CLASSES {
+                let l1: f64 = x.strategy[class]
+                    .iter()
+                    .zip(&y.strategy[class])
+                    .map(|(p, q)| (p - q).abs())
+                    .sum();
+                node_distance += range[class] * l1;
+            }
+            node_distance /= mass;
+        }
+        nodes[at] = (x.path.clone(), reach, node_distance);
+        for (k, action) in x.actions.iter().enumerate() {
+            let item = format!("{} {}", x.actor, action.token);
+            let child = if x.path.is_empty() {
+                item
+            } else {
+                format!("{}, {item}", x.path)
+            };
+            let Some(&child) = index.get(child.as_str()) else {
+                continue;
+            };
+            let mean = |class: usize| (x.strategy[class][k] + y.strategy[class][k]) / 2.0;
+            let next: Vec<f64> = (0..NUM_CLASSES).map(|c| range[c] * mean(c)).collect();
+            let taken: f64 = next.iter().sum();
+            let child_reach = if mass > 0.0 {
+                reach * taken / mass
+            } else {
+                0.0
+            };
+            let mut ranges = ranges.clone();
+            ranges.insert(x.actor.clone(), next);
+            stack.push((child, child_reach, ranges));
+        }
+    }
+    let total: f64 = nodes.iter().map(|n| n.1).sum();
+    let mean = if total > 0.0 {
+        nodes.iter().map(|n| n.1 * n.2).sum::<f64>() / total
+    } else {
+        0.0
+    };
+    (mean, nodes)
+}
+
+#[test]
+fn the_distance_is_the_same_to_the_bit_from_plain_or_compressed_files_or_a_live_solver() {
+    for game in [heads_up(), four_handed()] {
+        let dir = scratch(&format!("distance-{}", game.seats()));
+        let mut solver = Solver::new(&game, &HandCategories, SolveParams::default()).unwrap();
+        solver.run(2_000, 1);
+        let early = StrategyFile::of(&solver);
+        let early_path = StrategyFile::write(&solver, &dir).unwrap();
+        let early_plain = dir.join(StrategyFile::plain_file_name(2_000));
+        std::fs::write(&early_plain, serde_json::to_string(&early).unwrap()).unwrap();
+        solver.run(6_000, 1);
+        let late = StrategyFile::of(&solver);
+
+        let (mean, nodes) = distance_before(&early, &late);
+        assert!(mean > 0.0);
+        let d = distance(&early, &late).unwrap();
+        assert_eq!(d.mean.to_bits(), mean.to_bits());
+        assert_eq!(d.nodes.len(), nodes.len());
+        for (streamed, walked) in d.nodes.iter().zip(&nodes) {
+            assert_eq!(streamed.0, walked.0);
+            assert_eq!(streamed.1.to_bits(), walked.1.to_bits(), "{}", walked.0);
+            assert_eq!(streamed.2.to_bits(), walked.2.to_bits(), "{}", walked.0);
+        }
+        // Read from either form of the early file, or streamed against the live solver.
+        for path in [&early_path, &early_plain] {
+            let read = StrategyFile::load(path).unwrap();
+            assert_eq!(
+                distance(&read, &late).unwrap().mean.to_bits(),
+                mean.to_bits()
+            );
+            let change = change_since(path, &solver).unwrap();
+            assert_eq!(change.iterations, 2_000);
+            assert_eq!(change.mean.to_bits(), mean.to_bits());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn the_files_kept_are_those_beside_kept_checkpoints_and_the_first_of_each_decade() {
+    // Timed checkpoints rarely stand on a power of ten: the first file in each decade stands for
+    // it. A file at 0 iterations is a decade of its own.
+    let strategies = [
+        0, 7, 12, 40, 1_000, 3_500, 9_999, 17_000, 2_000_000, 4_000_000, 6_000_000,
+    ];
+    let keep = kept(&strategies, &[4_000_000, 6_000_000]);
+    let keep: Vec<u64> = keep.into_iter().collect();
+    assert_eq!(
+        keep,
+        [0, 7, 12, 1_000, 17_000, 2_000_000, 4_000_000, 6_000_000]
+    );
+    // A file at a power of ten is always the first of its decade.
+    assert!(kept(&[30, 100, 150], &[]).contains(&100));
+    assert!(kept(&[], &[5]).is_empty());
+}
+
+#[test]
+fn pruning_removes_the_files_not_kept_and_leaves_plain_json_alone() {
+    let dir = scratch("prune");
+    let touch = |name: &str| std::fs::write(dir.join(name), b"x").unwrap();
+    for iterations in [20_000, 40_000, 60_000, 80_000, 130_000] {
+        touch(&StrategyFile::file_name(iterations));
+    }
+    for iterations in [80_000, 130_000] {
+        touch(&crate::checkpoint::file_name(iterations));
+    }
+    touch(&StrategyFile::plain_file_name(40_000));
+    touch(".strategy-000000140000.json.zst.tmp");
+    touch("notes.txt");
+    let mut removed: Vec<String> = prune(&dir)
+        .unwrap()
+        .iter()
+        .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    removed.sort();
+    assert_eq!(
+        removed,
+        [
+            ".strategy-000000140000.json.zst.tmp",
+            "strategy-000000040000.json.zst",
+            "strategy-000000060000.json.zst",
+        ]
+    );
+    let mut left: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    left.sort();
+    assert_eq!(
+        left,
+        [
+            "checkpoint-000000080000.pkc",
+            "checkpoint-000000130000.pkc",
+            "notes.txt",
+            "strategy-000000020000.json.zst",
+            "strategy-000000040000.json",
+            "strategy-000000080000.json.zst",
+            "strategy-000000130000.json.zst",
+        ]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A two-decision game: the button folds or raises, then the big blind folds or calls.
