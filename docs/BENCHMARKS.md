@@ -365,6 +365,18 @@ Measured again on the code of #41 on 2026-11-25, which holds one profile, no bes
 
 The "before" column is the tables above, and for `monotone_pot` the program of the last two rows built against `404cad9`. Since the finish is no longer the peak, a test build and a release build now measure the same peak, to the byte, on every spot above: the invariant check that only a test build makes comes at the finish. On several threads the figures move from run to run, as the pool's threads share out their jobs differently (DECISIONS P55); the highest ratio, 1.140 on `turn_small` on 2 threads, is within that test's bound of 5%, 16 KiB a thread and 64 KiB.
 
+Measured again on 2026-12-24 for #106, which changes what the test counts and nothing in the solve. Most of that movement was the count's. A pool's threads go on after the pool is dropped, each giving back about 4.4 kB, and crossbeam's epochs give back what they kept of ended threads on whichever thread next collects them; counted in the whole process, what an earlier pool gave back during the next solve made it look smaller, by up to 141 kB: `turn_small` on 2 threads measured anywhere from 735,972 to 876,596 bytes by what had run before it, and the test failed by chance, on CI and here. The test now counts the blocks taken while the solve runs by the thread that calls it and by the threads that take their first block meanwhile, its pool's, and leaves out the giving back of blocks taken before it or by other threads. Counted so, every figure below was the same to the byte in 7 runs of the test file, in a test build, and in a release build:
+
+| Spot | Solve | Threads | `f32` storage: estimate, measured, ratio | 16-bit storage: estimate, measured, ratio |
+| --- | --- | --- | --- | --- |
+| `turn_small` | 25 iterations | 2, 4, 16 | 908.8 kB, 873.9 kB: 1.040; 921.1 kB, 887.9 kB: 1.037; 995.1 kB, 972.7 kB: 1.023 | 850.3 kB, 815.7 kB: 1.042 (2); 936.7 kB, 914.5 kB: 1.024 (16) |
+| `flop_small` | 12 iterations | 2, 4, 16 | 29.82–29.91 MB, 29.68–29.78 MB: 1.004–1.005 | 27.48–27.56 MB, 27.35–27.45 MB: 1.004–1.005 |
+| `turn_srp` | 12 iterations | 16 | 57.69 MB, 57.43 MB: 1.004 | |
+| `flop_monotone` | 12 iterations | 2, 16 | 9.18–9.26 MB, 9.11–9.21 MB: 1.006–1.007 | 8.82–8.90 MB, 8.75–8.85 MB: 1.006–1.008 |
+| `turn_four_flush` | 25 iterations | 2, 16 | 1.078–1.164 MB, 1.042–1.141 MB: 1.021–1.034 | |
+
+The estimate is never below the peak and at most 4.2% above it, within the test's bound, which is as it was. Counted so, a pool takes about 7.06 kB a thread on this machine, more than the 6 KiB a thread the estimate allows (`POOL_THREAD_BYTES`); the estimate's margins cover the difference on these spots at the thread counts the tests use, up to 16.
+
 Every figure of the first part is the solve of before #41 without its second profile, its best response's strategy and its copy of the game: `flop_small`'s peak in a test build falls from 51.8 MB to 29.5 MB, and `flop_srp`'s on 16 threads from 877.3 MB to 547.5 MB, where the regrets and strategy sums, 254 MB, are now 46% of it and the one profile, 215 MB, 39%. With 16-bit storage the regrets and strategy sums are half as large, and the rows 8 bytes larger: `flop_srp`'s peak falls to 420.8 MB, `turn_srp`'s to 43.8 MB and `monotone_pot`'s to 466.4 MB. The estimate is never below the measured peak, and on one thread at most 1.4% above it, on the smallest spot; on several threads within the bounds of DECISIONS P55. The finish, which held the solver, the profiles and a copy of the game, now holds the game, the profile and the pool, and is the peak on no spot.
 
 ## 16-bit storage (#41)
