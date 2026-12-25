@@ -130,9 +130,10 @@
 //! an exploitability walk, which the estimate counts for every child. So the estimate is never
 //! below the peak, and can be above it by those two, a few kilobytes a thread and a few hundred
 //! bytes a child, on top of what it is above on one thread. The threads of an earlier solve's
-//! pool can also still be freeing what they held while the next solve runs, which makes the
-//! next solve look smaller. `tests/memory_estimate.rs` holds the estimate on several threads to
-//! at most 5%, 16 KiB a thread and 64 KiB above the measured peak.
+//! pool can also still be freeing what they held while the next solve runs, which
+//! `tests/memory_estimate.rs` leaves out: it counts the blocks the solve's own threads take
+//! while it runs. It holds the estimate on several threads to at most 5%, 16 KiB a thread and
+//! 64 KiB above the measured peak.
 //!
 //! # The save
 //!
