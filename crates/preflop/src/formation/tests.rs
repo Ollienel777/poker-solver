@@ -146,6 +146,120 @@ fn lines_that_share_a_name_at_three_seats_are_numbered_after_the_clean_one() {
     );
 }
 
+#[test]
+fn config_cs_antes_and_straddle_are_in_its_pots_and_stacks() {
+    // By hand, config C: 100bb stacks, a 0.5bb ante from each of the 8 seats so 99.5bb live, the
+    // UTG's 2bb straddle, opens of 2.5x the straddle. A seat in the hand has its bet behind it
+    // and the ante out of its stack; a folded seat leaves its ante and blind or bet in the pot.
+    let config = load("c");
+    let found = formations(&config, &tree(&config)).unwrap();
+    assert_eq!(found.len(), 6676);
+    let got = |name: &str| {
+        let f = named(&found, name);
+        (f.line, f.pot, f.effective_stack, f.clean)
+    };
+    let line = |line: &str| line.to_owned();
+    // The BB completes to the straddle and the UTG checks: 2 + 2, the SB's 0.5 and 4 of antes.
+    assert_eq!(
+        got("BB_vs_UTG_LP"),
+        (
+            line("UTG1 f, LJ f, HJ f, CO f, BTN f, SB f, BB c, UTG x"),
+            850,
+            9750,
+            true
+        )
+    );
+    // UTG raises the limp to 7bb: 7 + 7 + 0.5 + 4.
+    assert_eq!(
+        got("UTG_vs_BB_SRP"),
+        (
+            line("UTG1 f, LJ f, HJ f, CO f, BTN f, SB f, BB c, UTG r3.5, BB c"),
+            1850,
+            9250,
+            true
+        )
+    );
+    // Beside it, the line on which the SB limped too and folded to a raise to 9bb: unclean, and
+    // its 2bb is dead in the pot, 9 + 9 + 2 + 4.
+    assert_eq!(
+        got("UTG_vs_BB_SRP_2"),
+        (
+            line("UTG1 f, LJ f, HJ f, CO f, BTN f, SB c, BB c, UTG r4.5, SB f, BB c"),
+            2400,
+            9050,
+            false
+        )
+    );
+    // The BTN opens to 5bb and the BB calls; the UTG's straddle is dead: 5 + 5 + 0.5 + 2 + 4.
+    assert_eq!(
+        got("BTN_vs_BB_SRP"),
+        (
+            line("UTG1 f, LJ f, HJ f, CO f, BTN r2.5, SB f, BB c, UTG f"),
+            1650,
+            9450,
+            true
+        )
+    );
+    // The BB 3-bets to 20bb: 20 + 20 + 0.5 + 2 + 4.
+    assert_eq!(
+        got("BB_vs_BTN_3BP"),
+        (
+            line("UTG1 f, LJ f, HJ f, CO f, BTN r2.5, SB f, BB r4, UTG f, BTN c"),
+            4650,
+            7950,
+            true
+        )
+    );
+}
+
+/// A made-up formation of base name `base`, for the naming rule alone.
+fn formation(base: &str, clean: bool, line: &str) -> Formation {
+    Formation {
+        name: String::new(),
+        base: base.to_owned(),
+        kind: PotKind::Single,
+        terminal: 0,
+        line: line.to_owned(),
+        oop: 0,
+        ip: 1,
+        oop_position: Position::Sb,
+        ip_position: Position::Bb,
+        pot: 0,
+        effective_stack: 0,
+        clean,
+    }
+}
+
+#[test]
+fn the_bare_name_goes_to_the_first_of_several_clean_lines() {
+    // No config has two clean lines of one name, so the rule is checked on made-up lines.
+    let mut found = vec![
+        formation("X", false, "1"),
+        formation("Y", true, "2"),
+        formation("X", true, "3"),
+        formation("X", true, "4"),
+        formation("Y", true, "5"),
+        formation("X", false, "6"),
+    ];
+    name_all(&mut found);
+    let names: Vec<(&str, &str)> = found
+        .iter()
+        .map(|f| (f.line.as_str(), f.name.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("1", "X_2"),
+            ("2", "Y"),
+            ("3", "X"),
+            ("4", "X_3"),
+            ("5", "Y_2"),
+            ("6", "X_4"),
+        ]
+    );
+    check_names(&found);
+}
+
 /// Checks the naming rule of the module documentation on every formation of `found`.
 fn check_names(found: &[Formation]) {
     let names: BTreeSet<&str> = found.iter().map(|f| f.name.as_str()).collect();
@@ -461,6 +575,13 @@ fn a_strategy_of_another_tree_is_refused() {
     other.preflop.open = 3.0;
     let reason = mismatch(&file, &other);
     assert!(reason.contains("where the tree has"), "{reason}");
+    // The same name and paths at another stack: the raises are to other amounts.
+    for stack in [12_000, 9_900] {
+        let mut deeper = hu.clone();
+        deeper.stack = stack;
+        let reason = mismatch(&file, &deeper);
+        assert!(reason.contains("in the file and to"), "{stack}: {reason}");
+    }
     // A decision missing, or one too many.
     let mut short = file.clone();
     short.nodes.pop();

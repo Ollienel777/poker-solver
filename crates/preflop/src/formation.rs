@@ -230,8 +230,13 @@ pub fn formations(
         }
     }
 
-    // The bare name to the first clean line of each base name, else to its first line; the
-    // rest numbered from 2 in pre-order.
+    name_all(&mut found);
+    Ok(found)
+}
+
+/// Names each of `found`, in pre-order: the bare name to the first clean line of each base
+/// name, else to its first line, and the rest numbered from 2 in pre-order.
+fn name_all(found: &mut [Formation]) {
     let mut bare: HashMap<String, usize> = HashMap::new();
     for (at, formation) in found.iter().enumerate() {
         match bare.get(&formation.base) {
@@ -255,7 +260,6 @@ pub fn formations(
             format!("{base}_{number}")
         };
     }
-    Ok(found)
 }
 
 /// What a strategy brings to one formation's flop.
@@ -473,6 +477,22 @@ impl<'t> Walker<'t> {
                 ),
             });
         }
+        // The tokens name a raise by its size, so a tree of another stack or blinds can share
+        // them: the chips each raise is to tell the two apart.
+        if let Some((k, action)) = actions
+            .iter()
+            .enumerate()
+            .find(|&(k, action)| node.actions[k].to != action.to())
+        {
+            return Err(FormationError::Mismatch {
+                reason: format!(
+                    "at `{path}`, `{}` is to {} in the file and to {} in the tree",
+                    action,
+                    chips(node.actions[k].to),
+                    chips(action.to())
+                ),
+            });
+        }
         if node.strategy.len() != NUM_CLASSES
             || node.strategy.iter().any(|row| row.len() != actions.len())
         {
@@ -525,6 +545,10 @@ impl<'t> Walker<'t> {
             })
             .collect())
     }
+}
+
+fn chips(to: Option<Chips>) -> String {
+    to.map_or_else(|| "nothing".to_owned(), |to| to.to_string())
 }
 
 fn check_config(config: &GameConfig, found: &str) -> Result<(), FormationError> {

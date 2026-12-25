@@ -602,6 +602,54 @@ fn export_ranges_writes_a_checked_range_file_for_every_heads_up_line_a_solve_rea
     ])
     .failed(1);
     assert!(message.contains("is inside reference/"), "{message}");
+    // From a subfolder too, by a path that goes up and back down: nothing is written.
+    let message = common::solver_in(
+        &common::root().join("crates"),
+        &[
+            "export-ranges",
+            "--config",
+            "../configs/hu.toml",
+            "--all",
+            "--strategy",
+            arg(&newest),
+            "--out",
+            "../reference/zz-export-ranges",
+        ],
+    )
+    .failed(1);
+    assert!(message.contains("is inside reference/"), "{message}");
+    assert!(!common::root().join("reference/zz-export-ranges").exists());
+    // A line the strategy never reaches, asked for by name: here the BTN never opens.
+    let mut never = strategy.clone();
+    let root_node = never.nodes.iter_mut().find(|n| n.path.is_empty()).unwrap();
+    let fold = root_node
+        .actions
+        .iter()
+        .position(|a| a.token == "f")
+        .unwrap();
+    for row in &mut root_node.strategy {
+        for (k, p) in row.iter_mut().enumerate() {
+            *p = if k == fold { 1.0 } else { 0.0 };
+        }
+    }
+    let never_path = dir.join("never.json.zst");
+    never.save(&never_path).unwrap();
+    let message = solver(&[
+        "export-ranges",
+        "--config",
+        "hu",
+        "--formation",
+        "BTN_vs_BB_SRP",
+        "--strategy",
+        arg(&never_path),
+        "--out",
+        arg(&dir.join("never")),
+    ])
+    .failed(1);
+    assert!(
+        message.contains("the strategy never reaches `BTN_vs_BB_SRP` (BTN r2.5, BB c)"),
+        "{message}"
+    );
     // A strategy of another config.
     let message = solver(&[
         "export-ranges",

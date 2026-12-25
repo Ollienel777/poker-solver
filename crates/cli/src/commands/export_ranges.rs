@@ -185,11 +185,10 @@ fn describe(formation: &Formation) -> String {
     )
 }
 
-/// Refuses a folder inside `reference/`, whose range files are recorded by hand.
+/// Refuses a folder inside the repository's `reference/`, whose range files are recorded by
+/// hand. That folder is told by where it is, a `reference` beside a `configs` folder, found by
+/// walking up from `dir` once it is resolved, so the working directory does not matter.
 fn refuse_reference(dir: &Path) -> Result<()> {
-    let Ok(reference) = fs::canonicalize("reference") else {
-        return Ok(());
-    };
     // The deepest folder of `dir` that exists, resolved, and the rest of `dir` after it.
     let mut existing = dir.to_path_buf();
     let mut rest = Vec::new();
@@ -203,13 +202,19 @@ fn refuse_reference(dir: &Path) -> Result<()> {
                     parent.to_path_buf()
                 };
             }
-            _ => return Ok(()),
+            _ => bail!("could not resolve {}", dir.display()),
         }
     }
     let mut resolved = fs::canonicalize(&existing)
         .with_context(|| format!("could not resolve {}", existing.display()))?;
     resolved.extend(rest.iter().rev());
-    if resolved.starts_with(&reference) {
+    let inside = resolved.ancestors().any(|folder| {
+        folder.file_name().is_some_and(|name| name == "reference")
+            && folder
+                .parent()
+                .is_some_and(|parent| parent.join("configs").is_dir())
+    });
+    if inside {
         bail!(
             "{} is inside reference/, which holds hand-recorded ranges only; give another --out",
             dir.display()
