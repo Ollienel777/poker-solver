@@ -17,11 +17,12 @@ flowchart LR
 - **Decision issues** (`type: decision`) are never blocked by a gate, so answer them early. The M1 decisions, [#1](https://github.com/Ollienel777/poker-solver/issues/1) to [#5](https://github.com/Ollienel777/poker-solver/issues/5), were answered on 2026-11-23 and are recorded in [DECISIONS.md](DECISIONS.md).
 - **Manual issues** (`type: manual`) are things you do by hand: recording reference ranges and setting up AWS billing. They can be done any time their inputs exist. Record references early, because the M5, M7 and M8 gates wait on them.
 - **Blocked-by links** use GitHub's native issue dependencies and are repeated at the bottom of each issue body.
-- **One branch and PR per milestone, with one commit per issue.** The PR body closes them with `Closes #N`.
+- **One branch and PR per ticket** (DECISIONS D30), built by the harness build loop from the tickets the owner labels `loop-ok`. Through M7 it was one branch and PR per milestone, with one commit per issue. The harness reads a ticket's dependencies from a plain `Depends on #N` line in its body.
 
 ## Where the order can bend
 
 - **M6** needs only the evaluator (M1), the showdown sweep (M3) and suit isomorphism ([#35](https://github.com/Ollienel777/poker-solver/issues/35)). If postflop work stalls, it can run alongside M5 by moving its gate dependency.
+- **M8 started before the M7 gate closed** (DECISIONS D29). Its build issues no longer wait on [#65](https://github.com/Ollienel777/poker-solver/issues/65), which waits only on the heads-up chart; the M8 gate does.
 - **The billing alarm** ([#69](https://github.com/Ollienel777/poker-solver/issues/69)) and the reference recordings ([#49](https://github.com/Ollienel777/poker-solver/issues/49), [#64](https://github.com/Ollienel777/poker-solver/issues/64), [#72](https://github.com/Ollienel777/poker-solver/issues/72)) have no gate, so they can be done whenever convenient.
 
 ## Effort
@@ -153,14 +154,17 @@ N players, config A locally then full scale on AWS. Gate: opening ranges within 
 
 | Issue | Title | Kind | Blocked by |
 | --- | --- | --- | --- |
-| [#66](https://github.com/Ollienel777/poker-solver/issues/66) | preflop: N-player games | build | [#65](https://github.com/Ollienel777/poker-solver/issues/65) |
+| [#101](https://github.com/Ollienel777/poker-solver/issues/101) | Decide: how the 8-handed game fits in memory | decision | none |
+| [#102](https://github.com/Ollienel777/poker-solver/issues/102) | preflop: cap the preflop raises at 3 in configs A to D | build | [#101](https://github.com/Ollienel777/poker-solver/issues/101) |
+| [#103](https://github.com/Ollienel777/poker-solver/issues/103) | preflop: share each postflop tree across the preflop lines that reach it | build | [#102](https://github.com/Ollienel777/poker-solver/issues/102) |
+| [#66](https://github.com/Ollienel777/poker-solver/issues/66) | preflop: N-player games | build | [#103](https://github.com/Ollienel777/poker-solver/issues/103) |
 | [#67](https://github.com/Ollienel777/poker-solver/issues/67) | preflop: formation extraction and export-ranges | build | [#66](https://github.com/Ollienel777/poker-solver/issues/66) |
 | [#68](https://github.com/Ollienel777/poker-solver/issues/68) | Run config A locally at low iteration counts | build | [#66](https://github.com/Ollienel777/poker-solver/issues/66), [#23](https://github.com/Ollienel777/poker-solver/issues/23) |
 | [#69](https://github.com/Ollienel777/poker-solver/issues/69) | aws: billing alarm and budget before the first instance | manual | none |
-| [#70](https://github.com/Ollienel777/poker-solver/issues/70) | aws: run script with auto-shutdown, spot support and S3 checkpoints | build | [#65](https://github.com/Ollienel777/poker-solver/issues/65), [#69](https://github.com/Ollienel777/poker-solver/issues/69) |
+| [#70](https://github.com/Ollienel777/poker-solver/issues/70) | aws: run script with auto-shutdown, spot support and S3 checkpoints | build | [#69](https://github.com/Ollienel777/poker-solver/issues/69) |
 | [#71](https://github.com/Ollienel777/poker-solver/issues/71) | Full-scale config A preflop solve on AWS | build | [#68](https://github.com/Ollienel777/poker-solver/issues/68), [#70](https://github.com/Ollienel777/poker-solver/issues/70) |
 | [#72](https://github.com/Ollienel777/poker-solver/issues/72) | reference: hand-record 8-handed opening ranges for config A | manual | [#31](https://github.com/Ollienel777/poker-solver/issues/31) |
-| [#73](https://github.com/Ollienel777/poker-solver/issues/73) | M8 gate: config A opening ranges within a few points of reference | gate | [#71](https://github.com/Ollienel777/poker-solver/issues/71), [#67](https://github.com/Ollienel777/poker-solver/issues/67), [#72](https://github.com/Ollienel777/poker-solver/issues/72) |
+| [#73](https://github.com/Ollienel777/poker-solver/issues/73) | M8 gate: config A opening ranges within a few points of reference | gate | [#71](https://github.com/Ollienel777/poker-solver/issues/71), [#67](https://github.com/Ollienel777/poker-solver/issues/67), [#72](https://github.com/Ollienel777/poker-solver/issues/72), [#65](https://github.com/Ollienel777/poker-solver/issues/65) |
 
 ### [M9 · All four configs](https://github.com/Ollienel777/poker-solver/milestone/9)
 
