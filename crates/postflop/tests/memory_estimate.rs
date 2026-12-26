@@ -383,8 +383,8 @@ fn on_several_threads_the_estimate_covers_what_a_solve_allocates() {
 fn on_64_threads_the_estimate_covers_what_a_solve_allocates() {
     // The pool's allowance grows with the thread count and the solve's own memory does not, so
     // an allowance short of what a pool's thread takes shows at many threads first: at 6 KiB a
-    // thread the estimate of this solve was 25,568 bytes below the measured peak on 64 threads,
-    // and above it on 32 (#115). rayon makes a pool of 64 threads on a machine with fewer
+    // thread the estimate of this solve was about 26 kB (25.6–26.7 kB across runs) below the
+    // measured peak on 64 threads, and above it on 32 (#115). rayon makes a pool of 64 threads on a machine with fewer
     // cores, so the test runs on any machine, the threads interleaving there.
     let _one = ONE_AT_A_TIME
         .lock()
