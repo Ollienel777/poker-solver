@@ -495,6 +495,16 @@ fn export_ranges_writes_a_checked_range_file_for_every_heads_up_line_a_solve_rea
     assert!(value(&run, "Strategy").starts_with("20,000 iterations, seed 1, from "));
     assert!(value(&run, "Strategy").ends_with("strategy-000000020000.json.zst"));
     assert!(value(&run, "Out").starts_with("7 range files in "));
+    assert!(
+        value(&run, "Game").starts_with("checked: the config hash of "),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        value(&run, "Game").ends_with("checkpoint-000000020000.pkc is config HU's"),
+        "{}",
+        run.stdout
+    );
     let files = out.join("hu");
     let mut names: Vec<String> = std::fs::read_dir(&files)
         .unwrap()
@@ -550,7 +560,7 @@ fn export_ranges_writes_a_checked_range_file_for_every_heads_up_line_a_solve_rea
 
     // One formation, from a named file, and in any case: the same file.
     let single = dir.join("single");
-    solver(&[
+    let single_run = solver(&[
         "export-ranges",
         "--config",
         "hu",
@@ -562,6 +572,15 @@ fn export_ranges_writes_a_checked_range_file_for_every_heads_up_line_a_solve_rea
         arg(&single),
     ])
     .succeeded();
+    // A bare strategy file's game is checked only by its preflop tree, and the run says so.
+    assert!(
+        value(&single_run, "Game").starts_with(
+            "warning: a strategy file records no game hash, so its game cannot be checked \
+             beyond its preflop tree and raise amounts"
+        ),
+        "{}",
+        single_run.stdout
+    );
     assert_eq!(
         std::fs::read_to_string(single.join("hu/BTN_vs_BB_SRP.toml")).unwrap(),
         std::fs::read_to_string(files.join("BTN_vs_BB_SRP.toml")).unwrap()
@@ -665,6 +684,65 @@ fn export_ranges_writes_a_checked_range_file_for_every_heads_up_line_a_solve_rea
     assert!(
         message.contains("the strategy file is not of this config's preflop tree"),
         "{message}"
+    );
+    // The same preflop tree under another rake or abstract postflop sizing: the strategy file
+    // alone cannot tell, the checkpoint beside it can.
+    let hu = std::fs::read_to_string(common::root().join("configs/hu.toml")).unwrap();
+    for (name, from, to) in [
+        (
+            "raked",
+            "percent = 0.0\ncap_bb = 0.0",
+            "percent = 5.0\ncap_bb = 3.0",
+        ),
+        (
+            "sized",
+            "[abstract_postflop]     # the small tree inside the preflop solve, on a street two \
+             players start\nbets = [0.75]",
+            "[abstract_postflop]\nbets = [0.5]",
+        ),
+    ] {
+        assert!(hu.contains(from), "{from}");
+        let other = dir.join(format!("{name}.toml"));
+        std::fs::write(&other, hu.replacen(from, to, 1)).unwrap();
+        let message = solver(&[
+            "export-ranges",
+            "--config",
+            arg(&other),
+            "--all",
+            "--checkpoint-dir",
+            arg(&checkpoints),
+            "--out",
+            arg(&dir.join(name)),
+        ])
+        .failed(1);
+        assert!(
+            message.contains("checkpoint-000000020000.pkc is a checkpoint of another game than config HU: its header's config hash is "),
+            "{message}"
+        );
+        assert!(!dir.join(name).exists(), "{name}: nothing is written");
+    }
+    // A folder whose strategy file has no checkpoint beside it: exported, with the warning.
+    let lone = dir.join("lone");
+    std::fs::create_dir_all(&lone).unwrap();
+    std::fs::copy(&newest, lone.join("strategy-000000020000.json.zst")).unwrap();
+    let run = solver(&[
+        "export-ranges",
+        "--config",
+        "hu",
+        "--all",
+        "--checkpoint-dir",
+        arg(&lone),
+        "--out",
+        arg(&dir.join("lone-out")),
+    ])
+    .succeeded();
+    assert!(
+        value(&run, "Game").contains(
+            "checkpoint-000000020000.pkc is not there, so the strategy's game cannot be checked \
+             beyond its preflop tree and raise amounts"
+        ),
+        "{}",
+        run.stdout
     );
     let empty = dir.join("empty");
     std::fs::create_dir_all(&empty).unwrap();

@@ -94,6 +94,20 @@ pub enum CheckpointError {
         .path.display()
     )]
     Mismatch { path: PathBuf, what: &'static str },
+    #[error("{} does not read as a checkpoint: {why}", .path.display())]
+    Unreadable { path: PathBuf, why: String },
+    #[error(
+        "{} is a checkpoint of another game than config {name}: its header's config hash is \
+         {file:016x} and config {name}'s is {config:016x}, so the stacks, forced bets, rake, or \
+         preflop or abstract postflop sizes differ; the strategy beside it is not this config's",
+        .path.display()
+    )]
+    OtherGame {
+        path: PathBuf,
+        name: String,
+        file: u64,
+        config: u64,
+    },
 }
 
 /// What a checkpoint's header holds.
@@ -431,6 +445,58 @@ pub fn list(dir: &Path) -> Result<Vec<(u64, PathBuf)>, CheckpointError> {
     }
     found.sort_by_key(|&(iterations, _)| std::cmp::Reverse(iterations));
     Ok(found)
+}
+
+/// Reads the header of the checkpoint at `path`, and nothing else of it.
+pub fn read_header(path: &Path) -> Result<Header, CheckpointError> {
+    let mut file = File::open(path).map_err(io("open", path))?;
+    let mut head = [0; HEADER_BYTES];
+    let unreadable = || CheckpointError::Unreadable {
+        path: path.to_path_buf(),
+        why: "its header is not a checkpoint's".to_string(),
+    };
+    file.read_exact(&mut head).map_err(|_| unreadable())?;
+    Header::from_bytes(&head).ok_or_else(unreadable)
+}
+
+/// What [`check_beside`] found.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Beside {
+    /// The checkpoint at this path is of the config's game.
+    Checked(PathBuf),
+    /// No checkpoint of those iterations is in the folder, so the game was not checked.
+    Missing(PathBuf),
+}
+
+/// Checks that the checkpoint of `iterations` in `dir`, the one a solve wrote beside its
+/// strategy file of the same iterations (DECISIONS P109, P110), is of `config`'s game: its
+/// header's config hash ([`config_hash`]) must be `config`'s. That hash covers the table, the
+/// stacks, the forced bets (antes and straddles included), the rake and the preflop and
+/// abstract postflop sizes, so a strategy solved under another rake or abstraction is refused
+/// though its preflop tree is the same (DECISIONS P113). The game's own hash ([`game_hash`])
+/// is not compared: it folds in the solve's bucket counts, which the header does not record.
+/// A folder with no such checkpoint is [`Beside::Missing`]; a header that does not read is an
+/// error.
+pub fn check_beside(
+    config: &GameConfig,
+    dir: &Path,
+    iterations: u64,
+) -> Result<Beside, CheckpointError> {
+    let path = dir.join(file_name(iterations));
+    if !path.is_file() {
+        return Ok(Beside::Missing(path));
+    }
+    let header = read_header(&path)?;
+    let expected = config_hash(config);
+    if header.config != expected {
+        return Err(CheckpointError::OtherGame {
+            path,
+            name: config.name.clone(),
+            file: header.config,
+            config: expected,
+        });
+    }
+    Ok(Beside::Checked(path))
 }
 
 /// A checkpoint that was loaded, and the newer ones skipped as damaged.
