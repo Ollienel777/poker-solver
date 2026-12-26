@@ -214,11 +214,15 @@ pub const PROCESS_BYTES: u64 = 16 << 20;
 /// 12 KiB, for its registry, its queue of jobs and the lock a thread outside it waits on.
 pub const POOL_BYTES: u64 = 12 << 10;
 
-/// What [`MemoryEstimate::thread_pool`] allows for each thread of a solve's rayon pool: 6 KiB,
+/// What [`MemoryEstimate::thread_pool`] allows for each thread of a solve's rayon pool: 8 KiB,
 /// for its queue of jobs, its sleep state, the epoch record its first steal registers and what
-/// the standard library allocates to start it. Measured with a counting allocator, a pool held
-/// about 4.9 kB a thread, and 9 kB more at most, once its threads had run jobs.
-pub const POOL_THREAD_BYTES: u64 = 6 << 10;
+/// the standard library allocates to start it. Measured with the counting allocator of
+/// `tests/memory_estimate.rs`, which counts the blocks a solve's own threads take (#106), as the
+/// growth of `turn_small`'s measured peak with the thread count, the solve holding the same on
+/// every count but its pool's threads: about 7.06 kB a thread on Windows (#106), and 7.14 kB on
+/// Linux, from 32 to 64 threads (#115). The 6 KiB allowed before left the estimate below the
+/// peak on 64 threads.
+pub const POOL_THREAD_BYTES: u64 = 8 << 10;
 
 /// The layout of the row `pk_cfr::VectorCfr` keeps for each player node under `f32` storage,
 /// which is private to `pk_cfr`: the acting player, whether each hand is possible, the regrets
