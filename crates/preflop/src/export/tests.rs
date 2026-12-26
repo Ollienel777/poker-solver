@@ -458,3 +458,28 @@ fn a_path_finds_its_decision_with_folds_left_out_and_the_range_follows_it() {
     let root = a.range_at(a.node("").unwrap());
     assert_eq!(root.iter().sum::<f64>(), 1326.0);
 }
+
+#[test]
+fn the_newest_strategy_file_is_the_one_of_most_iterations_compressed_first() {
+    let dir = scratch("newest");
+    assert_eq!(StrategyFile::newest_in(&dir).unwrap(), None);
+    for name in [
+        "strategy-000000000900.json.zst",
+        "strategy-000000001000.json",
+        "checkpoint-000000005000.pkc",
+        "strategy-5000.json.zst",
+        ".strategy-000000009000.json.zst.tmp",
+    ] {
+        std::fs::write(dir.join(name), b"").unwrap();
+    }
+    assert_eq!(
+        StrategyFile::newest_in(&dir).unwrap(),
+        Some(dir.join("strategy-000000001000.json"))
+    );
+    std::fs::write(dir.join("strategy-000000001000.json.zst"), b"").unwrap();
+    assert_eq!(
+        StrategyFile::newest_in(&dir).unwrap(),
+        Some(dir.join("strategy-000000001000.json.zst"))
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

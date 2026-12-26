@@ -313,6 +313,28 @@ impl StrategyFile {
         .find(|path| path.is_file())
     }
 
+    /// The strategy file of the most iterations in `dir`, compressed or plain JSON, the
+    /// compressed one if both are there. `None` if it holds none.
+    pub fn newest_in(dir: &Path) -> Result<Option<PathBuf>, StrategyError> {
+        let mut newest: Option<u64> = None;
+        for entry in fs::read_dir(dir).map_err(io("read", dir))? {
+            let entry = entry.map_err(io("read", dir))?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(digits) = name.strip_prefix("strategy-").and_then(|rest| {
+                rest.strip_suffix(".json.zst")
+                    .or_else(|| rest.strip_suffix(".json"))
+            }) else {
+                continue;
+            };
+            if digits.len() == 12
+                && let Ok(iterations) = digits.parse::<u64>()
+            {
+                newest = Some(newest.map_or(iterations, |at| at.max(iterations)));
+            }
+        }
+        Ok(newest.and_then(|iterations| Self::find_in(dir, iterations)))
+    }
+
     /// Writes the solver's average strategy to its file in `dir`, made if missing, as
     /// [`StrategyFile::of`] would hold it, but a decision at a time: the whole strategy is never
     /// in memory. Returns the file's path.
@@ -646,15 +668,15 @@ pub struct Change {
 
 /// The fields of a strategy file other than its nodes, as a streamed read finds them.
 #[derive(Debug, Default)]
-struct Header {
-    format: Option<u32>,
-    config: Option<String>,
-    iterations: Option<u64>,
-    seed: Option<u64>,
+pub(crate) struct Header {
+    pub(crate) format: Option<u32>,
+    pub(crate) config: Option<String>,
+    pub(crate) iterations: Option<u64>,
+    pub(crate) seed: Option<u64>,
 }
 
 /// What a streamed read hands each decision to, with its index; an error stops the read.
-type OnNode<'f> = &'f mut dyn FnMut(usize, NodeStrategy) -> Result<(), String>;
+pub(crate) type OnNode<'f> = &'f mut dyn FnMut(usize, NodeStrategy) -> Result<(), String>;
 
 struct FileVisitor<'f> {
     on_node: OnNode<'f>,
@@ -738,7 +760,7 @@ impl<'de> Visitor<'de> for NodesSeed<'_> {
 
 /// Reads a strategy file a decision at a time, handing each to `on_node`; returns the other
 /// fields. A file of another format is read no further than its format.
-fn stream(path: &Path, on_node: OnNode) -> Result<Header, StrategyError> {
+pub(crate) fn stream(path: &Path, on_node: OnNode) -> Result<Header, StrategyError> {
     let json = |source| StrategyError::Json {
         path: path.to_path_buf(),
         source,

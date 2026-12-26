@@ -275,3 +275,51 @@ fn a_damaged_body_leaves_the_solver_as_new() {
     assert!(fresh.strategy_sums().iter().all(|&s| s == 0.0));
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_checkpoint_beside_a_strategy_refuses_another_rake_or_abstraction() {
+    // The checks `solver export-ranges --checkpoint-dir` makes (DECISIONS P113): a config of
+    // the same preflop tree, but another rake or abstract postflop sizing, is refused, naming
+    // both hashes; the config itself is checked; a folder without the checkpoint says so.
+    let game = heads_up();
+    let dir = scratch("beside");
+    let mut solver = Solver::new(&game, &HandCategories, params()).unwrap();
+    solver.run(50, 1);
+    let path = save(&solver, &dir, Duration::ZERO).unwrap();
+    let hu = load("hu");
+    assert_eq!(
+        check_beside(&hu, &dir, 50).unwrap(),
+        Beside::Checked(path.clone())
+    );
+    assert_eq!(read_header(&path).unwrap().config, config_hash(&hu));
+
+    let mut raked = hu.clone();
+    raked.rake.percent = 5.0;
+    raked.rake.cap = 300;
+    let mut sized = hu.clone();
+    sized.abstract_postflop.bets = vec![0.5];
+    for other in [&raked, &sized] {
+        let error = check_beside(other, &dir, 50).unwrap_err().to_string();
+        assert!(
+            error.contains("is a checkpoint of another game than config HU"),
+            "{error}"
+        );
+        assert!(
+            error.contains(&format!("{:016x}", config_hash(&hu))),
+            "{error}"
+        );
+        assert!(
+            error.contains(&format!("{:016x}", config_hash(other))),
+            "{error}"
+        );
+    }
+
+    assert_eq!(
+        check_beside(&hu, &dir, 49).unwrap(),
+        Beside::Missing(dir.join(file_name(49)))
+    );
+    fs::write(dir.join(file_name(7)), b"not a checkpoint").unwrap();
+    let error = check_beside(&hu, &dir, 7).unwrap_err().to_string();
+    assert!(error.contains("does not read as a checkpoint"), "{error}");
+    let _ = fs::remove_dir_all(&dir);
+}

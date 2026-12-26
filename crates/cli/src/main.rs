@@ -118,6 +118,16 @@ enum Command {
     /// seed-to-seed distance; of two files of one run, the change between them. Then it lists
     /// the decisions that add the most.
     ComparePreflop(commands::compare_preflop::Args),
+    /// Write the range files a preflop strategy gives the lines that reach a heads-up flop.
+    ///
+    /// Each line is a formation, named `<last aggressor>_vs_<caller>_<SRP|3BP|4BP>`, or
+    /// `<oop>_vs_<ip>_LP` when limped. Lines that share a name get a file each: the line on which
+    /// every other seat folded its forced bets keeps the bare name, and the others take `_2`,
+    /// `_3`, ... in the tree's order; each file's `line` says which it is. A seat's weight for a
+    /// hand is the product of its own probabilities of the actions it took on the line, with no
+    /// card removal between seats. --list prints the formations without a strategy. Lines the
+    /// strategy never reaches are skipped.
+    ExportRanges(commands::export_ranges::Args),
 }
 
 fn main() -> ExitCode {
@@ -136,6 +146,7 @@ fn main() -> ExitCode {
         Command::SolvePreflop(args) => commands::solve_preflop::run(&args),
         Command::InspectPreflop(args) => commands::inspect_preflop::run(&args),
         Command::ComparePreflop(args) => commands::compare_preflop::run(&args),
+        Command::ExportRanges(args) => commands::export_ranges::run(&args),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
