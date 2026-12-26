@@ -380,6 +380,26 @@ fn on_several_threads_the_estimate_covers_what_a_solve_allocates() {
 }
 
 #[test]
+fn on_64_threads_the_estimate_covers_what_a_solve_allocates() {
+    // The pool's allowance grows with the thread count and the solve's own memory does not, so
+    // an allowance short of what a pool's thread takes shows at many threads first: at 6 KiB a
+    // thread the estimate of this solve was 25,568 bytes below the measured peak on 64 threads,
+    // and above it on 32 (#115). rayon makes a pool of 64 threads on a machine with fewer
+    // cores, so the test runs on any machine, the threads interleaving there.
+    let _one = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let spot = load("tests/data/turn_small");
+    for threads in [32, 64] {
+        let options = SolveOptions {
+            threads,
+            ..capped(25)
+        };
+        check_threads(&format!("turn_small, {threads} threads"), &spot, &options);
+    }
+}
+
+#[test]
 fn after_the_first_iteration_an_iteration_asks_for_no_memory() {
     // The estimate counts the CFR walk's working memory as kept by the solver from its first
     // iteration on. So, once the first iteration has sized it, an iteration takes nothing

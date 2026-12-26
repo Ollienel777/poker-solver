@@ -378,6 +378,16 @@ Measured again on 2026-12-24 for #106, which changes what the test counts and no
 
 The estimate is never below the peak and at most 4.2% above it, within the test's bound, which is as it was. Counted so, a pool takes about 7.06 kB a thread on this machine, more than the 6 KiB a thread the estimate allows (`POOL_THREAD_BYTES`); the estimate's margins cover the difference on these spots at the thread counts the tests use, up to 16.
 
+Measured on 2026-12-26 for #115 on Linux (4 cores, in a cloud session, so the pools of 32 and 64 threads interleave), with the same count, as the growth of `turn_small`'s measured peak (25 iterations) with the thread count, since the solve holds the same on every count but its pool's threads:
+
+| Threads | 2 | 4 | 8 | 16 | 32 | 64 |
+| --- | --- | --- | --- | --- | --- | --- |
+| measured peak | 873,900–876,612 | 887,980 | 916,268 | 974,028 | 1,088,268–1,091,524 | 1,316,748–1,317,836 |
+| estimate at 6 KiB a thread | 908,764 | 921,100 | 945,772 | 995,116 | 1,093,804 | 1,291,180 |
+| estimate at 8 KiB a thread | 912,876 | 929,324 | 962,220 | 1,028,012 | 1,159,596 | 1,422,764 |
+
+From 32 to 64 threads the peak grows by 7.14 kB a thread, and from 2 to 64 by 7.10 kB, so a pool's thread takes about 7.1 kB on Linux, as about 7.06 kB on Windows. At 6 KiB a thread the estimate was 25,568 bytes below the peak on 64 threads, 1.9%. The allowance is now 8 KiB a thread (`POOL_THREAD_BYTES`, DECISIONS P55), about 1 kB a thread over both, and the test holds the estimate on 32 and 64 threads as well: it is 6.5% and 8.0% above the peak there, within the bound of 5%, 16 KiB a thread and 64 KiB. The figure is not yet measured on Windows at 64 threads.
+
 Every figure of the first part is the solve of before #41 without its second profile, its best response's strategy and its copy of the game: `flop_small`'s peak in a test build falls from 51.8 MB to 29.5 MB, and `flop_srp`'s on 16 threads from 877.3 MB to 547.5 MB, where the regrets and strategy sums, 254 MB, are now 46% of it and the one profile, 215 MB, 39%. With 16-bit storage the regrets and strategy sums are half as large, and the rows 8 bytes larger: `flop_srp`'s peak falls to 420.8 MB, `turn_srp`'s to 43.8 MB and `monotone_pot`'s to 466.4 MB. The estimate is never below the measured peak, and on one thread at most 1.4% above it, on the smallest spot; on several threads within the bounds of DECISIONS P55. The finish, which held the solver, the profiles and a copy of the game, now holds the game, the profile and the pool, and is the peak on no spot.
 
 ## 16-bit storage (#41)
