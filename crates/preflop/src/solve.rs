@@ -79,6 +79,7 @@
 //! depends on timing. Each thread keeps its own regrets set aside. Every thread finishes before
 //! an epoch's discount and before [`Solver::run`] returns.
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::time::Instant;
 
@@ -146,17 +147,36 @@ pub enum SolveError {
 
 /// Every card of one hand, and what each seat knows and holds.
 ///
+/// A seat's bucket on a street is looked up the first time the walk reads it, by
+/// [`Deal::row`], and kept for the rest of the deal: a regret pass reads only the buckets of
+/// the seats still in on the streets its walk reaches, at 8 seats fewer than half of them
+/// (#125, DECISIONS P114). The lookup takes no random draw, and the bucket is a function of
+/// the cards the deal already holds, so when it is looked up changes nothing.
+///
 /// Public, and hidden from the docs, only so that `benches/iteration.rs` can time
 /// [`Deal::draw`]; its fields stay private, and nothing outside the crate should use it.
 #[doc(hidden)]
-#[derive(Debug, Clone, Copy)]
-pub struct Deal {
+#[derive(Clone)]
+pub struct Deal<'a> {
+    /// The seats dealt in.
+    seats: usize,
     /// Each seat's hand class, its row before the flop.
     classes: [u16; MAX_SEATS],
-    /// Each seat's bucket on the flop, the turn and the river.
-    buckets: [[u16; 3]; MAX_SEATS],
+    /// Each seat's two cards.
+    holes: [CardSet; MAX_SEATS],
+    /// The board on the flop, the turn and the river.
+    boards: [CardSet; 3],
     /// Each seat's best five of seven cards.
     ranks: [HandRank; MAX_SEATS],
+    /// What the buckets are looked up in, `None` for a deal that reads none.
+    abstraction: Option<&'a dyn CardAbstraction>,
+    /// Each seat's bucket on the flop, the turn and the river, where [`Deal::looked_up`] has
+    /// its bit.
+    buckets: [[Cell<u16>; 3]; MAX_SEATS],
+    /// The buckets looked up so far: bit `3 × seat + street`, the streets numbered as
+    /// [`street_index`] numbers them. Every bucket value is a real bucket, up to
+    /// `MAX_CLUSTERS - 1 = 65535`, so the mask, not a value, says which are filled in.
+    looked_up: Cell<u32>,
 }
 
 /// A whole number below `n`: the high 64 bits of `x · n`.
@@ -164,15 +184,16 @@ fn uniform(rng: &mut ChaCha8Rng, n: usize) -> usize {
     ((u128::from(rng.next_u64()) * n as u128) >> 64) as usize
 }
 
-impl Deal {
+impl<'a> Deal<'a> {
     /// Deals a hand to each of `seats` seats and a board. Without an abstraction, only the
-    /// classes are filled in, which is all a strategy pass reads.
+    /// classes are filled in, which is all a strategy pass reads; with one, the hand ranks too,
+    /// and the buckets are looked up as [`Deal::row`] reads them.
     #[doc(hidden)]
     pub fn draw(
         rng: &mut ChaCha8Rng,
         seats: usize,
-        abstraction: Option<&dyn CardAbstraction>,
-    ) -> Deal {
+        abstraction: Option<&'a dyn CardAbstraction>,
+    ) -> Deal<'a> {
         let mut deck: [u8; NUM_CARDS] = std::array::from_fn(|i| i as u8);
         let cards = 2 * seats + 5;
         for i in 0..cards {
@@ -191,19 +212,21 @@ impl Deal {
         }
         // Seats past the table's hold the board's own rank, which nothing reads.
         let mut deal = Deal {
+            seats,
             classes: [0; MAX_SEATS],
-            buckets: [[0; 3]; MAX_SEATS],
+            holes: [CardSet::EMPTY; MAX_SEATS],
+            boards,
             ranks: [evaluate(boards[2]); MAX_SEATS],
+            abstraction,
+            buckets: Default::default(),
+            looked_up: Cell::new(0),
         };
         for seat in 0..seats {
             let (a, b) = (card(2 * seat), card(2 * seat + 1));
             deal.classes[seat] = HandClass::of(Combo::new(a, b)).index() as u16;
-            if let Some(abstraction) = abstraction {
+            if abstraction.is_some() {
                 let hole = union(CardSet::single(a), CardSet::single(b));
-                for street in Street::ALL {
-                    let s = street_index(street);
-                    deal.buckets[seat][s] = abstraction.bucket(street, hole, boards[s]);
-                }
+                deal.holes[seat] = hole;
                 deal.ranks[seat] = evaluate(union(hole, boards[2]));
             }
         }
@@ -215,12 +238,46 @@ impl Deal {
         match decision.round.street() {
             None => self.classes[seat] as usize,
             Some(street) => {
-                let s = street_index(street);
                 #[cfg(test)]
-                BUCKET_READS.with(|reads| reads.set(reads.get() | 1 << (3 * seat + s)));
-                self.buckets[seat][s] as usize
+                BUCKET_READS.with(|reads| {
+                    reads.set(reads.get() | 1 << (3 * seat + street_index(street)));
+                });
+                self.bucket(street, seat) as usize
             }
         }
+    }
+
+    /// The bucket of `seat` on `street`, looked up the first time it is asked for. Panics on a
+    /// deal drawn without an abstraction.
+    fn bucket(&self, street: Street, seat: usize) -> u16 {
+        debug_assert!(seat < self.seats);
+        let s = street_index(street);
+        let bit = 1u32 << (3 * seat + s);
+        let looked_up = self.looked_up.get();
+        if looked_up & bit != 0 {
+            return self.buckets[seat][s].get();
+        }
+        let abstraction = self
+            .abstraction
+            .expect("a deal drawn without an abstraction has no buckets to read after the flop");
+        let bucket = abstraction.bucket(street, self.holes[seat], self.boards[s]);
+        self.buckets[seat][s].set(bucket);
+        self.looked_up.set(looked_up | bit);
+        bucket
+    }
+
+    /// Looks up every seat's bucket on every street not looked up yet, as the deal did before
+    /// the lookups were lazy, and returns their sum. For the benchmark that keeps the eager
+    /// lookups' cost in view, and for the tests that compare the two.
+    #[doc(hidden)]
+    pub fn look_up_every_bucket(&self) -> u32 {
+        let mut sum = 0;
+        for seat in 0..self.seats {
+            for street in Street::ALL {
+                sum += u32::from(self.bucket(street, seat));
+            }
+        }
+        sum
     }
 }
 
