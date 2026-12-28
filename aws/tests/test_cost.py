@@ -99,6 +99,17 @@ class CostTest(unittest.TestCase):
         self.assertEqual(e.discount_hours, 0)
         self.assertEqual(e.cap_hours, 2.0)
 
+    def test_a_cap_before_the_end_prices_the_launch_to_the_cap(self):
+        e = cost.estimate(
+            iterations=10**10, start=0, speed=200_000, speed_note="",
+            discount_every=1_000_000, discount_epochs=40, checkpoint_minutes=1,
+            price=0.0838, price_note="", on_demand=0.20528, disk_gb=30, cap_hours=0.4,
+        )
+        self.assertGreater(e.hours, 13)
+        self.assertEqual(e.launch_hours, 0.4)
+        self.assertAlmostEqual(e.expected_cost, 0.4 * (0.0838 + 30 * 0.08 / 730 + 0.005))
+        self.assertIn("the cap comes first, so relaunch the run to go on", cost.describe(e)[3])
+
     def test_hours_and_minutes(self):
         self.assertEqual(cost.hours_minutes(1.8249), "1h 49m")
         self.assertEqual(cost.hours_minutes(0.25), "0h 15m")

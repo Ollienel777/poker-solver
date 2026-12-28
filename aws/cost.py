@@ -124,8 +124,13 @@ class Estimate:
         return self.disk_gb * EBS_GB_MONTH / HOURS_PER_MONTH + PUBLIC_IPV4_HOUR
 
     @property
+    def launch_hours(self) -> float:
+        """This launch's hours: the run's, or the cap's if the cap comes first."""
+        return min(self.hours, self.cap_hours)
+
+    @property
     def expected_cost(self) -> float:
-        return self.hours * (self.price + self.extras_per_hour)
+        return self.launch_hours * (self.price + self.extras_per_hour)
 
     @property
     def most_cost(self) -> float:
@@ -192,6 +197,15 @@ def dollars(amount: float) -> str:
 def describe(estimate: Estimate) -> List[str]:
     """The estimate as `label  text` lines, as the launch prints it."""
     e = estimate
+    if e.cap_hours < e.hours:
+        expected = (f"Expected     {dollars(e.expected_cost)}: the cap of "
+                    f"{hours_minutes(e.cap_hours)} at {dollars(e.price)} an hour, with "
+                    f"{dollars(e.extras_per_hour * e.launch_hours)} for the {e.disk_gb} GB disk "
+                    f"and the public address; the cap comes first, so relaunch the run to go on")
+    else:
+        expected = (f"Expected     {dollars(e.expected_cost)}: {hours_minutes(e.hours)} at "
+                    f"{dollars(e.price)} an hour, with {dollars(e.extras_per_hour * e.hours)} "
+                    f"for the {e.disk_gb} GB disk and the public address")
     return [
         f"Speed        {e.speed:,.0f} iterations a second, {e.speed_note}",
         f"Time         {e.iterations:,} iterations: {hours_minutes(e.solve_hours)} solving, "
@@ -199,9 +213,7 @@ def describe(estimate: Estimate) -> List[str]:
         f"checkpoints and {hours_minutes(e.setup_hours)} of setup, "
         f"{hours_minutes(e.hours)} in all",
         f"Price        {e.price_note}",
-        f"Expected     {dollars(e.expected_cost)}: {hours_minutes(e.hours)} at "
-        f"{dollars(e.price)} an hour, with {dollars(e.extras_per_hour * e.hours)} for "
-        f"the {e.disk_gb} GB disk and the public address",
+        expected,
         f"At most      {dollars(e.most_cost)}: the cap of {hours_minutes(e.cap_hours)} at the "
         f"on-demand {dollars(e.on_demand)} an hour",
     ]
