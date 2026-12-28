@@ -18,6 +18,9 @@
 /.claude/harness/cloud-pool.json
 /.claude/harness/cloud.lock
 
+# Python, for aws/
+__pycache__/
+
 # Local
 .env
 .DS_Store
