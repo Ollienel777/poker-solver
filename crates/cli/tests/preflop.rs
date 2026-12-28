@@ -336,6 +336,15 @@ fn inspect_and_compare_read_the_strategy_files_a_solve_writes() {
     let run = solver(&["inspect-preflop", arg(&last), "--node", "BTN r2.5"]).succeeded();
     assert!(value(&run, "Strategy").starts_with("HU, 40,000 iterations, seed 1, from "));
     assert_eq!(value(&run, "Node"), "`BTN r2.5`: BB to act");
+    // The game the file records, shown: inspect-preflop has no config to check it against.
+    let recorded = pk_preflop::StrategyFile::load(&last).unwrap().game.unwrap();
+    assert_eq!(value(&run, "Game"), recorded.to_string());
+    assert!(
+        value(&run, "Game").starts_with("config hash ")
+            && value(&run, "Game").ends_with(", 9/9/9 buckets"),
+        "{}",
+        run.stdout
+    );
     assert!(value(&run, "Range").starts_with("1326.0 of the 1,326 combos reach it"));
     assert!(value(&run, "Actions").starts_with("f "));
     assert!(
@@ -371,8 +380,56 @@ r4, to 10bb: "
 
     let run = solver(&["compare-preflop", arg(&first), arg(&last)]).succeeded();
     assert!(value(&run, "Distance").contains("the mean L1 distance over 10 decisions"));
+    assert_eq!(value(&run, "Game"), format!("the same: {recorded}"));
     let same = solver(&["compare-preflop", arg(&last), arg(&last)]).succeeded();
     assert!(value(&same, "Distance").starts_with("0.0000,"));
+
+    // What compare-preflop and inspect-preflop do with the game a file records: a file of
+    // another config hash under the same name is refused, one of another game hash under the
+    // same config hash is compared with a warning, and one that records none (written before
+    // files recorded it) is compared and inspected with a note.
+    let edited = |name: &str, change: &dyn Fn(&mut pk_preflop::GameIdentity)| {
+        let mut strategy = pk_preflop::StrategyFile::load(&first).unwrap();
+        let mut game = strategy.game.unwrap();
+        change(&mut game);
+        strategy.game = Some(game);
+        let path = dir.join(name);
+        strategy.save(&path).unwrap();
+        path
+    };
+    let other_config = edited("other-config.json.zst", &|game| game.config_hash ^= 1);
+    let message = solver(&["compare-preflop", arg(&other_config), arg(&last)]).failed(1);
+    assert!(
+        message.contains("the two strategies are of different games: both are of config HU, but one's config hash is "),
+        "{message}"
+    );
+    let other_game = edited("other-game.json.zst", &|game| game.buckets = [8, 8, 8]);
+    let run_other = solver(&["compare-preflop", arg(&other_game), arg(&last)]).succeeded();
+    assert!(
+        value(&run_other, "Game").starts_with(
+            "warning: one config, but the solves' games differ, so the distance is between \
+             different abstractions: A has config hash "
+        ),
+        "{}",
+        run_other.stdout
+    );
+    assert_eq!(value(&run_other, "Distance"), value(&run, "Distance"));
+    let mut old = pk_preflop::StrategyFile::load(&first).unwrap();
+    old.game = None;
+    let old_path = dir.join("old.json.zst");
+    old.save(&old_path).unwrap();
+    let run_old = solver(&["compare-preflop", arg(&old_path), arg(&last)]).succeeded();
+    assert_eq!(
+        value(&run_old, "Game"),
+        "warning: A records no game hash, so the files are matched by their config name and \
+         preflop tree alone"
+    );
+    assert_eq!(value(&run_old, "Distance"), value(&run, "Distance"));
+    let inspect_old = solver(&["inspect-preflop", arg(&old_path)]).succeeded();
+    assert_eq!(
+        value(&inspect_old, "Game"),
+        "not recorded: the file was written before strategy files recorded their game"
+    );
 
     // A plain JSON file, as solves wrote them before they were compressed, reads the same: the
     // same distance, and the same comparison with a range file.
@@ -495,15 +552,21 @@ fn export_ranges_writes_a_checked_range_file_for_every_heads_up_line_a_solve_rea
     assert!(value(&run, "Strategy").starts_with("20,000 iterations, seed 1, from "));
     assert!(value(&run, "Strategy").ends_with("strategy-000000020000.json.zst"));
     assert!(value(&run, "Out").starts_with("7 range files in "));
-    assert!(
-        value(&run, "Game").starts_with("checked: the config hash of "),
-        "{}",
-        run.stdout
+    // The file records its game, and its config hash is the config's.
+    let recorded = pk_preflop::StrategyFile::load(&newest)
+        .unwrap()
+        .game
+        .unwrap();
+    assert_eq!(
+        recorded.config_hash,
+        pk_preflop::checkpoint::config_hash(&config)
     );
-    assert!(
-        value(&run, "Game").ends_with("checkpoint-000000020000.pkc is config HU's"),
-        "{}",
-        run.stdout
+    assert_eq!(
+        value(&run, "Game"),
+        format!(
+            "checked: the strategy file records config hash {:016x}, config HU's",
+            recorded.config_hash
+        )
     );
     let files = out.join("hu");
     let mut names: Vec<String> = std::fs::read_dir(&files)
@@ -572,15 +635,8 @@ fn export_ranges_writes_a_checked_range_file_for_every_heads_up_line_a_solve_rea
         arg(&single),
     ])
     .succeeded();
-    // A bare strategy file's game is checked only by its preflop tree, and the run says so.
-    assert!(
-        value(&single_run, "Game").starts_with(
-            "warning: a strategy file records no game hash, so its game cannot be checked \
-             beyond its preflop tree and raise amounts"
-        ),
-        "{}",
-        single_run.stdout
-    );
+    // A bare strategy file is checked by the game it records, as from the folder.
+    assert_eq!(value(&single_run, "Game"), value(&run, "Game"));
     assert_eq!(
         std::fs::read_to_string(single.join("hu/BTN_vs_BB_SRP.toml")).unwrap(),
         std::fs::read_to_string(files.join("BTN_vs_BB_SRP.toml")).unwrap()
@@ -685,8 +741,26 @@ fn export_ranges_writes_a_checked_range_file_for_every_heads_up_line_a_solve_rea
         message.contains("the strategy file is not of this config's preflop tree"),
         "{message}"
     );
-    // The same preflop tree under another rake or abstract postflop sizing: the strategy file
-    // alone cannot tell, the checkpoint beside it can.
+    // A file as solves wrote them before strategy files recorded their game: no `game`. In a
+    // folder of its own with the checkpoint beside it, and in one without.
+    let mut old = strategy.clone();
+    old.game = None;
+    let old_dir = dir.join("old");
+    std::fs::create_dir_all(&old_dir).unwrap();
+    let old_file = old_dir.join("strategy-000000020000.json.zst");
+    old.save(&old_file).unwrap();
+    std::fs::copy(
+        checkpoints.join("checkpoint-000000020000.pkc"),
+        old_dir.join("checkpoint-000000020000.pkc"),
+    )
+    .unwrap();
+    let lone = dir.join("lone");
+    std::fs::create_dir_all(&lone).unwrap();
+    std::fs::copy(&old_file, lone.join("strategy-000000020000.json.zst")).unwrap();
+
+    // The same preflop tree under another rake or abstract postflop sizing: refused by the game
+    // the strategy file records, from a bare `--strategy` and from `--checkpoint-dir`; and for a
+    // file that records none, by the checkpoint beside it.
     let hu = std::fs::read_to_string(common::root().join("configs/hu.toml")).unwrap();
     for (name, from, to) in [
         (
@@ -704,27 +778,126 @@ fn export_ranges_writes_a_checked_range_file_for_every_heads_up_line_a_solve_rea
         assert!(hu.contains(from), "{from}");
         let other = dir.join(format!("{name}.toml"));
         std::fs::write(&other, hu.replacen(from, to, 1)).unwrap();
+        let other_config = pk_game::GameConfig::load(&other).unwrap();
+        let other_hash = pk_preflop::checkpoint::config_hash(&other_config);
+        assert_ne!(other_hash, recorded.config_hash, "{name}");
+        let refused = format!(
+            "the strategy file is of another game than config HU: it records config hash {:016x} \
+             and config HU's is {other_hash:016x}",
+            recorded.config_hash
+        );
+        let out = dir.join(name);
+        for source in [
+            ["--strategy", arg(&newest)],
+            ["--checkpoint-dir", arg(&checkpoints)],
+        ] {
+            let message = solver(&[
+                "export-ranges",
+                "--config",
+                arg(&other),
+                "--all",
+                source[0],
+                source[1],
+                "--out",
+                arg(&out),
+            ])
+            .failed(1);
+            assert!(
+                message.contains(&refused),
+                "{name} {}: {message}",
+                source[0]
+            );
+        }
         let message = solver(&[
             "export-ranges",
             "--config",
             arg(&other),
             "--all",
             "--checkpoint-dir",
-            arg(&checkpoints),
+            arg(&old_dir),
             "--out",
-            arg(&dir.join(name)),
+            arg(&out),
         ])
         .failed(1);
         assert!(
             message.contains("checkpoint-000000020000.pkc is a checkpoint of another game than config HU: its header's config hash is "),
             "{message}"
         );
-        assert!(!dir.join(name).exists(), "{name}: nothing is written");
+        // A file that records no game, bare or alone in its folder: exported, with the warning.
+        for source in [
+            ["--strategy", arg(&old_file)],
+            ["--checkpoint-dir", arg(&lone)],
+        ] {
+            let run = solver(&[
+                "export-ranges",
+                "--config",
+                arg(&other),
+                "--all",
+                source[0],
+                source[1],
+                "--out",
+                arg(&dir.join(format!("{name}-old"))),
+            ])
+            .succeeded();
+            assert!(
+                value(&run, "Game").starts_with("warning: the strategy file records no game hash"),
+                "{name} {}: {}",
+                source[0],
+                run.stdout
+            );
+        }
+        assert!(!out.exists(), "{name}: nothing is written");
     }
-    // A folder whose strategy file has no checkpoint beside it: exported, with the warning.
-    let lone = dir.join("lone");
-    std::fs::create_dir_all(&lone).unwrap();
-    std::fs::copy(&newest, lone.join("strategy-000000020000.json.zst")).unwrap();
+    // A file that records no game loads and exports as before: checked by the checkpoint beside
+    // it, and with the warning when it is bare or the checkpoint is not there.
+    let run = solver(&[
+        "export-ranges",
+        "--config",
+        "hu",
+        "--all",
+        "--checkpoint-dir",
+        arg(&old_dir),
+        "--out",
+        arg(&dir.join("old-out")),
+    ])
+    .succeeded();
+    assert!(
+        value(&run, "Game").starts_with(
+            "checked: the strategy file records no game hash, and the config hash of "
+        ),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        value(&run, "Game").ends_with("checkpoint-000000020000.pkc is config HU's"),
+        "{}",
+        run.stdout
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("old-out/hu/BTN_vs_BB_SRP.toml")).unwrap(),
+        std::fs::read_to_string(files.join("BTN_vs_BB_SRP.toml")).unwrap()
+    );
+    let run = solver(&[
+        "export-ranges",
+        "--config",
+        "hu",
+        "--formation",
+        "BTN_vs_BB_SRP",
+        "--strategy",
+        arg(&old_file),
+        "--out",
+        arg(&dir.join("old-bare")),
+    ])
+    .succeeded();
+    assert!(
+        value(&run, "Game").starts_with(
+            "warning: the strategy file records no game hash, as files written before they \
+             recorded one do not, so its game cannot be checked beyond its preflop tree and \
+             raise amounts"
+        ),
+        "{}",
+        run.stdout
+    );
     let run = solver(&[
         "export-ranges",
         "--config",

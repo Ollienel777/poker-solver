@@ -12,6 +12,12 @@
 //!   "config": "HU",
 //!   "iterations": 20000000,
 //!   "seed": 1,
+//!   "game": {
+//!     "config_hash": "5f0e3c2a9b71d846",
+//!     "game_hash": "0c4d8e7f12a3b590",
+//!     "abstraction": "9a1b2c3d4e5f6071",
+//!     "buckets": [9, 9, 9]
+//!   },
 //!   "nodes": [
 //!     {
 //!       "path": "BTN r2.5",
@@ -27,6 +33,13 @@
 //! named by its path with every action written out (DECISIONS P98). `to` is a raise's bet in
 //! chips. `strategy` has a row per hand class, 169, in the 13x13 grid's order
 //! ([`HandClass::index`]), and each row a probability per action, in the actions' order.
+//!
+//! `game` is the game the strategy was solved in ([`GameIdentity`], DECISIONS P110): the
+//! checkpoint's config hash ([`checkpoint::config_hash`]), which covers the table, the stacks,
+//! the forced bets, the rake and the preflop and abstract postflop sizes; the game's hash
+//! ([`checkpoint::game_hash`]); and the card abstraction's fingerprint and bucket counts, which
+//! with the config rebuild the game. Each hash is sixteen hex digits. Files written before it
+//! have no `game`, and still load; a reader that predates it skips it, so the format is still 1.
 //!
 //! The file is written and read as a stream (DECISIONS P110). [`StrategyFile::write`] builds
 //! each decision from the solver as it serializes it and passes the text through zstd 64 kB at a
@@ -112,6 +125,69 @@ pub struct NodeStrategy {
     pub strategy: Vec<Vec<f64>>,
 }
 
+/// The game a strategy was solved in, as a strategy file records it (DECISIONS P110): the hashes
+/// a checkpoint's header holds, and what rebuilding the game needs beside the config.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GameIdentity {
+    /// The config's hash, [`checkpoint::config_hash`]: what a reader with only the config checks.
+    #[serde(with = "hex")]
+    pub config_hash: u64,
+    /// The game's hash, [`checkpoint::game_hash`].
+    #[serde(with = "hex")]
+    pub game_hash: u64,
+    /// The card abstraction's fingerprint.
+    #[serde(with = "hex")]
+    pub abstraction: u64,
+    /// The buckets on the flop, the turn and the river.
+    pub buckets: [usize; 3],
+}
+
+impl GameIdentity {
+    /// The identity of the solver's game.
+    pub fn of(solver: &Solver) -> GameIdentity {
+        let game = solver.game();
+        GameIdentity {
+            config_hash: checkpoint::config_hash(game.config()),
+            game_hash: checkpoint::game_hash(game),
+            abstraction: solver.abstraction().fingerprint(),
+            buckets: game.buckets(),
+        }
+    }
+}
+
+impl fmt::Display for GameIdentity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let [flop, turn, river] = self.buckets;
+        write!(
+            f,
+            "config hash {:016x}, game hash {:016x}, abstraction {:016x}, {flop}/{turn}/{river} \
+             buckets",
+            self.config_hash, self.game_hash, self.abstraction
+        )
+    }
+}
+
+/// A `u64` as sixteen hex digits, so that a hash reads as the errors print it and survives a
+/// JSON reader whose numbers are doubles.
+mod hex {
+    use serde::{Deserialize, Deserializer, Serializer, de};
+
+    pub fn serialize<S: Serializer>(value: &u64, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&format!("{value:016x}"))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        if text.len() != 16 {
+            return Err(de::Error::custom(format!(
+                "`{text}` is not sixteen hex digits"
+            )));
+        }
+        u64::from_str_radix(&text, 16)
+            .map_err(|_| de::Error::custom(format!("`{text}` is not sixteen hex digits")))
+    }
+}
+
 /// A solve's average strategy at every preflop decision, as the
 /// [module documentation](self#the-file) lays it out.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -120,6 +196,9 @@ pub struct StrategyFile {
     pub config: String,
     pub iterations: u64,
     pub seed: u64,
+    /// The game it was solved in; `None` in a file written before files recorded it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game: Option<GameIdentity>,
     pub nodes: Vec<NodeStrategy>,
 }
 
@@ -212,6 +291,8 @@ struct FileOf<'a, N: Serialize> {
     config: &'a str,
     iterations: u64,
     seed: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    game: Option<GameIdentity>,
     nodes: N,
 }
 
@@ -285,6 +366,7 @@ impl StrategyFile {
             config: game.config().name.clone(),
             iterations: solver.iterations(),
             seed: solver.params().seed,
+            game: Some(GameIdentity::of(solver)),
             nodes: (0..game.preflop_decisions().len())
                 .map(|index| node_strategy(solver, index))
                 .collect(),
@@ -349,6 +431,7 @@ impl StrategyFile {
                 config: &game.config().name,
                 iterations: solver.iterations(),
                 seed: solver.params().seed,
+                game: Some(GameIdentity::of(solver)),
                 nodes: SolverNodes(solver),
             },
         )?;
@@ -626,7 +709,9 @@ fn mismatch(x: &NodeStrategy, y: &NodeStrategy) -> Option<StrategyError> {
     })
 }
 
-/// The distance between two strategies of one game.
+/// The distance between two strategies of one game. Two files that both record their game
+/// ([`GameIdentity`]) are refused if their config hashes differ; a game hash, abstraction or
+/// bucket counts that differ under one config hash are not refused, for the caller to show.
 pub fn distance(a: &StrategyFile, b: &StrategyFile) -> Result<Distance, StrategyError> {
     if a.config != b.config || a.nodes.len() != b.nodes.len() {
         return Err(StrategyError::Different {
@@ -636,6 +721,18 @@ pub fn distance(a: &StrategyFile, b: &StrategyFile) -> Result<Distance, Strategy
                 a.nodes.len(),
                 b.config,
                 b.nodes.len()
+            ),
+        });
+    }
+    if let (Some(x), Some(y)) = (&a.game, &b.game)
+        && x.config_hash != y.config_hash
+    {
+        return Err(StrategyError::Different {
+            reason: format!(
+                "both are of config {}, but one's config hash is {:016x} and the other's \
+                 {:016x}, so the stacks, forced bets, rake, or preflop or abstract postflop \
+                 sizes differ",
+                a.config, x.config_hash, y.config_hash
             ),
         });
     }
@@ -673,6 +770,7 @@ pub(crate) struct Header {
     pub(crate) config: Option<String>,
     pub(crate) iterations: Option<u64>,
     pub(crate) seed: Option<u64>,
+    pub(crate) game: Option<GameIdentity>,
 }
 
 /// What a streamed read hands each decision to, with its index; an error stops the read.
@@ -707,6 +805,7 @@ impl<'de> Visitor<'de> for FileVisitor<'_> {
                 "config" => header.config = Some(map.next_value()?),
                 "iterations" => header.iterations = Some(map.next_value()?),
                 "seed" => header.seed = Some(map.next_value()?),
+                "game" => header.game = Some(map.next_value()?),
                 "nodes" => map.next_value_seed(NodesSeed {
                     on_node: &mut *self.on_node,
                 })?,

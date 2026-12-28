@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use pk_game::GameConfig;
 
 use super::*;
-use crate::abstraction::HandCategories;
+use crate::abstraction::{CardAbstraction, HandCategories};
 use crate::game::Game;
 use crate::solve::SolveParams;
 
@@ -373,6 +373,7 @@ fn toy(root: [f64; 2], response: [f64; 2]) -> StrategyFile {
         config: "T".to_string(),
         iterations: 1,
         seed: 1,
+        game: None,
         nodes: vec![
             NodeStrategy {
                 path: String::new(),
@@ -482,4 +483,104 @@ fn the_newest_strategy_file_is_the_one_of_most_iterations_compressed_first() {
         Some(dir.join("strategy-000000001000.json.zst"))
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_strategy_file_records_the_game_it_was_solved_in() {
+    let game = heads_up();
+    let mut solver = Solver::new(&game, &HandCategories, SolveParams::default()).unwrap();
+    solver.run(1_000, 1);
+    let identity = GameIdentity::of(&solver);
+    // The hashes a checkpoint's header holds, and what rebuilds the game beside the config.
+    assert_eq!(
+        identity,
+        GameIdentity {
+            config_hash: checkpoint::config_hash(game.config()),
+            game_hash: checkpoint::game_hash(&game),
+            abstraction: HandCategories.fingerprint(),
+            buckets: [9, 9, 9],
+        }
+    );
+    let dir = scratch("identity");
+    let path = StrategyFile::write(&solver, &dir).unwrap();
+    let loaded = StrategyFile::load(&path).unwrap();
+    assert_eq!(loaded.game, Some(identity));
+    assert_eq!(StrategyFile::of(&solver).game, Some(identity));
+    // In the JSON, after the seed and before the nodes, each hash sixteen hex digits.
+    let text = String::from_utf8(decompress(&path)).unwrap();
+    let expected = format!(
+        "\"seed\":1,\"game\":{{\"config_hash\":\"{:016x}\",\"game_hash\":\"{:016x}\",\
+         \"abstraction\":\"{:016x}\",\"buckets\":[9,9,9]}},\"nodes\":[",
+        identity.config_hash, identity.game_hash, identity.abstraction
+    );
+    assert!(text.contains(&expected), "{}", &text[..300]);
+    // A streamed read finds it too.
+    let header = stream(&path, &mut |_, _| Ok(())).unwrap();
+    assert_eq!(header.game, Some(identity));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_file_written_before_files_recorded_their_game_still_loads_without_one() {
+    let game = heads_up();
+    let mut solver = Solver::new(&game, &HandCategories, SolveParams::default()).unwrap();
+    solver.run(1_000, 1);
+    let mut file = StrategyFile::of(&solver);
+    file.game = None;
+    let dir = scratch("no-identity");
+    // As a solve wrote it before, plain and compressed: no `game` key at all.
+    let text = serde_json::to_string(&file).unwrap();
+    assert!(!text.contains("\"game\""));
+    let plain = dir.join(StrategyFile::plain_file_name(1_000));
+    std::fs::write(&plain, &text).unwrap();
+    let compressed = dir.join("old.json.zst");
+    file.save(&compressed).unwrap();
+    for path in [&plain, &compressed] {
+        let loaded = StrategyFile::load(path).unwrap();
+        assert_eq!(loaded.game, None);
+        assert_eq!(loaded, file);
+        assert_eq!(stream(path, &mut |_, _| Ok(())).unwrap().game, None);
+        // Its change against the solver is still taken.
+        assert_eq!(change_since(path, &solver).unwrap().mean, 0.0);
+    }
+    // A hash that is not sixteen hex digits does not read.
+    let bad = text.replacen(
+        "\"seed\":1,",
+        "\"seed\":1,\"game\":{\"config_hash\":\"12\",\"game_hash\":\"0000000000000000\",\
+         \"abstraction\":\"0000000000000000\",\"buckets\":[9,9,9]},",
+        1,
+    );
+    let bad_path = dir.join("bad.json");
+    std::fs::write(&bad_path, bad).unwrap();
+    assert!(matches!(
+        StrategyFile::load(&bad_path),
+        Err(StrategyError::Json { .. })
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn strategies_of_one_config_name_and_another_config_hash_are_not_compared() {
+    let identity = |config_hash: u64, game_hash: u64| GameIdentity {
+        config_hash,
+        game_hash,
+        abstraction: 3,
+        buckets: [9, 9, 9],
+    };
+    let mut a = toy([1.0, 0.0], [0.5, 0.5]);
+    let mut b = toy([0.0, 1.0], [0.5, 0.5]);
+    a.game = Some(identity(1, 10));
+    b.game = Some(identity(2, 10));
+    match distance(&a, &b) {
+        Err(StrategyError::Different { reason }) => assert!(
+            reason.contains("config hash is 0000000000000001 and the other's 0000000000000002"),
+            "{reason}"
+        ),
+        other => panic!("expected different games, got {other:?}"),
+    }
+    // One config hash and another game hash, or a file that records none: compared.
+    b.game = Some(identity(1, 11));
+    assert!((distance(&a, &b).unwrap().mean - 4.0 / 3.0).abs() < 1e-12);
+    b.game = None;
+    assert!((distance(&a, &b).unwrap().mean - 4.0 / 3.0).abs() < 1e-12);
 }

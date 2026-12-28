@@ -17,7 +17,9 @@ pub mod solve;
 
 pub use abstraction::{AbstractionError, BucketFiles, CardAbstraction, HandCategories};
 pub use checkpoint::{CheckpointError, Resumed};
-pub use export::{Change, Distance, StrategyError, StrategyFile, change_since, distance};
+pub use export::{
+    Change, Distance, GameIdentity, StrategyError, StrategyFile, change_since, distance,
+};
 pub use formation::{
     Formation, FormationError, PotKind, Reach, Source, formations, reach_from, reach_in,
 };

@@ -4,6 +4,12 @@
 //! convergence of a multiway solve is judged by (DECISIONS P110): two runs with different seeds
 //! at the same iterations give the seed-to-seed distance, and two strategy files of one run the
 //! change between them. Then it lists the decisions that add the most to it.
+//!
+//! Two files that both record their game (DECISIONS P110) are refused if their config hashes
+//! differ: the config was changed under its name. Under one config hash, a game hash,
+//! abstraction or bucket counts that differ are shown and warned of, and the files compared; a
+//! file that records no game is compared by its config name and preflop tree alone, with a
+//! warning.
 
 use std::path::PathBuf;
 
@@ -45,6 +51,7 @@ pub fn run(args: &Args) -> Result<()> {
             ),
         );
     }
+    field("Game", game_line(&a, &b));
     field(
         "Distance",
         format!(
@@ -79,4 +86,27 @@ pub fn run(args: &Args) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// What the two files' recorded games say of the comparison. Config hashes that differ never
+/// get here: `distance` refuses them.
+fn game_line(a: &StrategyFile, b: &StrategyFile) -> String {
+    match (&a.game, &b.game) {
+        (Some(x), Some(y)) if x == y => format!("the same: {x}"),
+        (Some(x), Some(y)) => format!(
+            "warning: one config, but the solves' games differ, so the distance is between \
+             different abstractions: A has {x}; B has {y}"
+        ),
+        (x, y) => {
+            let which = match (x, y) {
+                (None, None) => "neither file records a game hash",
+                (None, _) => "A records no game hash",
+                _ => "B records no game hash",
+            };
+            format!(
+                "warning: {which}, so the files are matched by their config name and preflop \
+                 tree alone"
+            )
+        }
+    }
 }
