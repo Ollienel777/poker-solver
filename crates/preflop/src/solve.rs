@@ -214,9 +214,22 @@ impl Deal {
     fn row(&self, decision: &Decision, seat: usize) -> usize {
         match decision.round.street() {
             None => self.classes[seat] as usize,
-            Some(street) => self.buckets[seat][street_index(street)] as usize,
+            Some(street) => {
+                let s = street_index(street);
+                #[cfg(test)]
+                BUCKET_READS.with(|reads| reads.set(reads.get() | 1 << (3 * seat + s)));
+                self.buckets[seat][s] as usize
+            }
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The buckets [`Deal::row`] has read on this thread since a test last cleared it: bit
+    /// `3 × seat + street`, the streets numbered as [`street_index`] numbers them. For the
+    /// tests that count which of a deal's buckets a regret pass reads (#125).
+    pub(crate) static BUCKET_READS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 /// An action drawn from `strategy` with one `next_u64` value, as `pk_cfr::mccfr` draws.

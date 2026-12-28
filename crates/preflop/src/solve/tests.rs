@@ -582,3 +582,142 @@ fn a_3_handed_regret_pass_is_an_unbiased_estimate_of_its_seats_value() {
     // check has teeth only where they vary, which is most of the time.
     assert!(varied * 3 >= checks * 2, "{varied} of {checks} vary");
 }
+
+/// FNV-1a hashes of a solver's regrets and strategy sums, as the golden tests record them.
+fn hashes(solver: &Solver) -> (u64, u64) {
+    let regrets = solver
+        .regrets()
+        .iter()
+        .fold(FNV_OFFSET, |hash, r| fnv1a(hash, &r.to_le_bytes()));
+    let sums = solver.strategy_sums().iter().fold(FNV_OFFSET, |hash, s| {
+        fnv1a(hash, &s.to_bits().to_le_bytes())
+    });
+    (regrets, sums)
+}
+
+#[test]
+fn a_4_handed_solve_is_the_one_before_bucket_lookups_were_lazy_bit_for_bit() {
+    // The hashes were recorded on `main` at 60a1898, where a regret pass's deal looked up
+    // every seat's bucket on every street before the walk (#125), from the same run.
+    let game = Game::new(&four_handed(), [9, 9, 9], Game::DEFAULT_MAX_MEMORY).unwrap();
+    let mut solver = Solver::new(&game, &HandCategories, params(2)).unwrap();
+    solver.run(3_000, 1);
+    let (regrets, sums) = hashes(&solver);
+    assert_eq!(
+        (regrets, sums),
+        (0xa811_4944_233c_addc, 0x739b_c07c_d049_5c22),
+        "{regrets:#018x} {sums:#018x}"
+    );
+}
+
+/// Config A at its 8 seats, on hand categories: about 0.6 GB.
+fn eight_handed() -> Game {
+    Game::new(&load("a"), [9, 9, 9], Game::DEFAULT_MAX_MEMORY).unwrap()
+}
+
+#[test]
+#[ignore = "slow"]
+fn an_8_handed_solve_is_the_one_before_bucket_lookups_were_lazy_bit_for_bit() {
+    // As the 4-handed test, at config A's 8 seats, where most seats fold before the flop and
+    // most of a deal's buckets go unread. Recorded on `main` at 60a1898.
+    let game = eight_handed();
+    let params = SolveParams {
+        strategy_interval: 1_000,
+        ..params(12)
+    };
+    let mut solver = Solver::new(&game, &HandCategories, params).unwrap();
+    solver.run(20_000, 1);
+    let (regrets, sums) = hashes(&solver);
+    assert_eq!(
+        (regrets, sums),
+        (0xe7c7_dc49_e2de_319c, 0xa494_16b0_8c2c_edd0),
+        "{regrets:#018x} {sums:#018x}"
+    );
+}
+
+/// How many of a deal's `3 × seats` buckets the regret passes of `iterations` iterations read,
+/// each pass on its own deal from a generator of seed `seed`, on `solver`'s state as it stands:
+/// the passes set their regrets aside and never add them. Returns a histogram of the buckets a
+/// pass read, and the passes that read each street, by seat and street.
+fn bucket_reads(solver: &Solver, iterations: u64, seed: u64) -> (Vec<u64>, [[u64; 3]; MAX_SEATS]) {
+    let seats = solver.game().seats();
+    let mut histogram = vec![0u64; 3 * seats + 1];
+    let mut by_street = [[0u64; 3]; MAX_SEATS];
+    let mut rng = ChaCha8Rng::seed_from_u64(seed);
+    let mut pending = Pending::new();
+    for _ in 0..iterations {
+        for seat in 0..seats {
+            let deal = Deal::draw(&mut rng, seats, Some(solver.abstraction()));
+            BUCKET_READS.with(|reads| reads.set(0));
+            solver.regret_walk(Game::ROOT, seat, None, &deal, &mut rng, &mut pending);
+            pending.clear();
+            let reads = BUCKET_READS.with(|reads| reads.get());
+            histogram[reads.count_ones() as usize] += 1;
+            for (s, counts) in by_street.iter_mut().enumerate() {
+                for (street, count) in counts.iter_mut().enumerate() {
+                    *count += u64::from(reads >> (3 * s + street) & 1);
+                }
+            }
+        }
+    }
+    (histogram, by_street)
+}
+
+#[test]
+#[ignore = "slow"]
+fn count_the_buckets_an_8_handed_regret_pass_reads() {
+    // The count #125 asks for before any change: of the 24 buckets a regret pass's deal looks
+    // up at 8 seats, how many the walk reads. On M6's bucket files when `buckets/` at the
+    // workspace's root holds them, else on hand categories; counted over 10,000 iterations, 8
+    // passes each, at several points of a solve warmed up on every thread the machine has,
+    // since strategies near the uniform start fold less and so read more.
+    //
+    // cargo test --release -p pk-preflop count_the_buckets -- --ignored --nocapture
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../buckets");
+    let files = crate::BucketFiles::open(&dir).ok();
+    let (abstraction, name): (&dyn CardAbstraction, &str) = match &files {
+        Some(files) => (files, "M6's bucket files"),
+        None => (&HandCategories, "hand categories"),
+    };
+    let buckets = Street::ALL.map(|street| abstraction.buckets(street));
+    let game = Game::new(&load("a"), buckets, 10_000_000_000).unwrap();
+    let params = SolveParams {
+        strategy_interval: 10_000,
+        ..SolveParams::default()
+    };
+    let mut solver = Solver::new(&game, abstraction, params).unwrap();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    println!("config A, 8 seats, on {name}; warm-up on {threads} threads");
+    let passes = 10_000 * 8;
+    for warmed in [0, 200_000, 2_000_000] {
+        solver.run(warmed - solver.iterations(), threads);
+        let (histogram, by_street) = bucket_reads(&solver, 10_000, 99);
+        let total: u64 = (histogram.iter().enumerate())
+            .map(|(reads, &n)| reads as u64 * n)
+            .sum();
+        let mean = total as f64 / passes as f64;
+        println!(
+            "after {warmed} iterations: {mean:.2} of 24 buckets read a pass, {:.1}% unread",
+            100.0 * (1.0 - mean / 24.0)
+        );
+        println!("  histogram, buckets read: passes");
+        for (reads, &n) in histogram.iter().enumerate().filter(|&(_, &n)| n > 0) {
+            println!(
+                "    {reads:2}: {n:6} ({:.1}%)",
+                100.0 * n as f64 / passes as f64
+            );
+        }
+        for (street, label) in ["flop", "turn", "river"].iter().enumerate() {
+            let reads: Vec<String> = (0..8)
+                .map(|seat| {
+                    format!(
+                        "{:.1}%",
+                        100.0 * by_street[seat][street] as f64 / passes as f64
+                    )
+                })
+                .collect();
+            println!("  {label} read, seat 0 to 7: {}", reads.join(", "));
+        }
+        assert_eq!(histogram.iter().sum::<u64>(), passes);
+    }
+}
