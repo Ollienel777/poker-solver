@@ -386,6 +386,7 @@ fn made_up(config: &GameConfig, tree: &PreflopTree, seed: u64) -> StrategyFile {
         config: config.name.clone(),
         iterations: 1,
         seed,
+        game: None,
         nodes,
     }
 }
@@ -425,6 +426,7 @@ fn check_against_oracle(
         file: "test".to_string(),
         iterations: file.iterations,
         seed: file.seed,
+        game: file.game,
     };
     let mut written = 0;
     for (formation, reach) in found.iter().zip(reach) {
@@ -516,6 +518,7 @@ fn a_line_a_seat_never_plays_is_skipped() {
         file: "test".to_string(),
         iterations: 1,
         seed: 3,
+        game: None,
     };
     for (formation, reach) in found.iter().zip(&reach) {
         let skipped = formation.range_file(&config, reach, &source).is_none();
@@ -546,6 +549,8 @@ fn a_heads_up_solve_exports_the_oracles_ranges_and_the_files_check() {
     let found = formations(&config, tree).unwrap();
     let (reach, source) = reach_from(&config, tree, &found, &path).unwrap();
     assert_eq!((source.iterations, source.seed), (5_000, 1));
+    assert_eq!(source.game, Some(GameIdentity::of(&solver)));
+    assert_eq!(file.game, source.game);
     let written = check_against_oracle(&config, &found, &file, &reach);
     assert!(written > 0);
     // Twice, the same bits.
@@ -596,4 +601,84 @@ fn a_strategy_of_another_tree_is_refused() {
     assert!(mismatch(&ragged, &hu).contains("is not 169 rows"));
     // The file as given still works.
     assert!(reach_in(&hu, &hu_tree, &found, &file).is_ok());
+}
+
+/// `config` with a rake, and with other abstract postflop bet sizes: games whose preflop tree,
+/// raise amounts included, is `config`'s.
+fn same_tree_other_games(config: &GameConfig) -> Vec<(&'static str, GameConfig)> {
+    let mut raked = config.clone();
+    raked.rake.percent = 5.0;
+    raked.rake.cap = 300;
+    let mut sized = config.clone();
+    sized.abstract_postflop.bets = vec![0.5];
+    assert_ne!(sized.abstract_postflop, config.abstract_postflop);
+    vec![("rake", raked), ("abstract_postflop", sized)]
+}
+
+#[test]
+fn a_strategy_of_another_rake_or_abstract_sizing_is_refused_by_the_game_it_records() {
+    let hu = load("hu");
+    let hu_tree = tree(&hu);
+    let found = formations(&hu, &hu_tree).unwrap();
+    let mut file = made_up(&hu, &hu_tree, 1);
+    file.game = Some(GameIdentity {
+        config_hash: checkpoint::config_hash(&hu),
+        game_hash: 1,
+        abstraction: 2,
+        buckets: [9, 9, 9],
+    });
+    let dir = scratch("other-game");
+    let path = dir.join("strategy-000000000001.json.zst");
+    file.save(&path).unwrap();
+    // Its own config: exported, and the source says which game it checked.
+    assert!(reach_in(&hu, &hu_tree, &found, &file).is_ok());
+    let (_, source) = reach_from(&hu, &hu_tree, &found, &path).unwrap();
+    assert_eq!(source.game, file.game);
+    for (what, other) in same_tree_other_games(&hu) {
+        let other_tree = tree(&other);
+        assert_eq!(
+            other_tree.nodes(),
+            hu_tree.nodes(),
+            "{what}: the same preflop tree"
+        );
+        let other_found = formations(&other, &other_tree).unwrap();
+        let expected = checkpoint::config_hash(&other);
+        let refused = |result: Result<_, FormationError>| match result {
+            Err(FormationError::OtherGame { name, file, config }) => {
+                assert_eq!(name, "HU");
+                assert_eq!(file, checkpoint::config_hash(&hu));
+                assert_eq!(config, expected);
+            }
+            Err(other) => panic!("{what}: expected another game, got {other}"),
+            Ok(_) => panic!("{what}: a strategy of another game was exported"),
+        };
+        refused(reach_in(&other, &other_tree, &other_found, &file));
+        refused(reach_from(&other, &other_tree, &other_found, &path).map(|(reach, _)| reach));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_strategy_file_written_before_it_recorded_its_game_still_exports() {
+    let hu = load("hu");
+    let hu_tree = tree(&hu);
+    let found = formations(&hu, &hu_tree).unwrap();
+    let file = made_up(&hu, &hu_tree, 2);
+    assert_eq!(file.game, None);
+    let dir = scratch("no-game");
+    let path = dir.join("strategy-000000000001.json.zst");
+    file.save(&path).unwrap();
+    assert_eq!(StrategyFile::load(&path).unwrap(), file);
+    let (_, source) = reach_from(&hu, &hu_tree, &found, &path).unwrap();
+    assert_eq!(source.game, None);
+    // Nothing records its game, so a strategy of another rake or sizing is not refused: the
+    // caller warns.
+    for (what, other) in same_tree_other_games(&hu) {
+        let other_tree = tree(&other);
+        let other_found = formations(&other, &other_tree).unwrap();
+        let (_, source) = reach_from(&other, &other_tree, &other_found, &path)
+            .unwrap_or_else(|error| panic!("{what}: {error}"));
+        assert_eq!(source.game, None);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

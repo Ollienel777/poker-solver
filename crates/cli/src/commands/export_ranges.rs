@@ -8,11 +8,14 @@
 //! strategy.
 //!
 //! What is checked of the strategy's game: on every path, that the file names the config and
-//! matches its preflop tree decision for decision, each raise's `to` included. Under
-//! `--checkpoint-dir`, also the config hash of the checkpoint of the same iterations beside the
-//! file, which covers the stacks, forced bets, rake and preflop and abstract postflop sizes; a
-//! mismatch is an error, and a missing checkpoint a warning. A bare `--strategy` file gets the
-//! warning that its game cannot be checked further.
+//! matches its preflop tree decision for decision, each raise's `to` included; and that the
+//! config hash the file records of its game is the config's. That hash covers the stacks,
+//! forced bets, rake and preflop and abstract postflop sizes, so a file of another game is
+//! refused whether it is read from `--strategy` or `--checkpoint-dir` (DECISIONS P113). A file
+//! written before strategy files recorded their game is checked, under `--checkpoint-dir`, by
+//! the config hash of the checkpoint of the same iterations beside it, a mismatch an error and a
+//! missing checkpoint a warning; from a bare `--strategy`, it gets the warning that its game
+//! cannot be checked further.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -132,38 +135,52 @@ pub fn run(args: &Args) -> Result<()> {
             path.display()
         ),
     );
-    // The strategy file names its config and matches its preflop tree, raise amounts included
-    // (checked by `reach_from`). The rest of the game, its rake, antes and abstract postflop
-    // sizes, is checked by the config hash of the checkpoint beside it, when there is one.
-    let beside = match &args.checkpoint_dir {
-        Some(dir) => Some(check_beside(config, dir, source.iterations)?),
-        None => None,
-    };
-    match beside {
-        Some(Beside::Checked(checkpoint)) => field(
+    // The strategy file names its config and matches its preflop tree, raise amounts included,
+    // and if it records its game, that game's config hash is the config's (all checked by
+    // `reach_from`). A file written before files recorded their game is checked further only by
+    // the config hash of the checkpoint beside it, when there is one.
+    if let Some(game) = &source.game {
+        field(
             "Game",
             format!(
-                "checked: the config hash of {} is config {}'s",
-                checkpoint.display(),
-                config.name
+                "checked: the strategy file records config hash {:016x}, config {}'s",
+                game.config_hash, config.name
             ),
-        ),
-        Some(Beside::Missing(checkpoint)) => field(
-            "Game",
-            format!(
-                "warning: {} is not there, so the strategy's game cannot be checked beyond its \
-             preflop tree and raise amounts: a strategy solved under another rake, antes or \
-             abstract postflop sizes is not refused",
-                checkpoint.display()
+        );
+    } else {
+        let beside = match &args.checkpoint_dir {
+            Some(dir) => Some(check_beside(config, dir, source.iterations)?),
+            None => None,
+        };
+        match beside {
+            Some(Beside::Checked(checkpoint)) => field(
+                "Game",
+                format!(
+                    "checked: the strategy file records no game hash, and the config hash of {} \
+                     is config {}'s",
+                    checkpoint.display(),
+                    config.name
+                ),
             ),
-        ),
-        None => field(
-            "Game",
-            "warning: a strategy file records no game hash, so its game cannot be checked beyond \
-             its preflop tree and raise amounts: a strategy solved under another rake, antes or \
-             abstract postflop sizes is not refused; --checkpoint-dir checks it against the \
-             checkpoint beside it",
-        ),
+            Some(Beside::Missing(checkpoint)) => field(
+                "Game",
+                format!(
+                    "warning: the strategy file records no game hash and {} is not there, so \
+                     the strategy's game cannot be checked beyond its preflop tree and raise \
+                     amounts: a strategy solved under another rake, antes or abstract postflop \
+                     sizes is not refused",
+                    checkpoint.display()
+                ),
+            ),
+            None => field(
+                "Game",
+                "warning: the strategy file records no game hash, as files written before they \
+                 recorded one do not, so its game cannot be checked beyond its preflop tree and \
+                 raise amounts: a strategy solved under another rake, antes or abstract postflop \
+                 sizes is not refused; --checkpoint-dir checks it against the checkpoint beside \
+                 it",
+            ),
+        }
     }
 
     let files: Vec<_> = selected

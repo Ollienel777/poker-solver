@@ -51,7 +51,8 @@ use pk_game::{
     RangeFile,
 };
 
-use crate::export::{self, NodeStrategy, StrategyError, StrategyFile};
+use crate::checkpoint;
+use crate::export::{self, GameIdentity, NodeStrategy, StrategyError, StrategyFile};
 
 /// How many raises came before the flop, as a formation's name gives it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -129,6 +130,16 @@ pub enum FormationError {
     PastFourBet { line: String, raises: u32 },
     #[error("the strategy file is not of this config's preflop tree: {reason}")]
     Mismatch { reason: String },
+    #[error(
+        "the strategy file is of another game than config {name}: it records config hash \
+         {file:016x} and config {name}'s is {config:016x}, so the stacks, forced bets, rake, or \
+         preflop or abstract postflop sizes differ"
+    )]
+    OtherGame {
+        name: String,
+        file: u64,
+        config: u64,
+    },
     #[error(transparent)]
     Strategy(#[from] StrategyError),
 }
@@ -298,6 +309,9 @@ pub struct Source {
     pub file: String,
     pub iterations: u64,
     pub seed: u64,
+    /// The game the file records, checked against the config's; `None` for a file written
+    /// before strategy files recorded it, whose game is checked only by its preflop tree.
+    pub game: Option<GameIdentity>,
 }
 
 impl fmt::Display for Source {
@@ -551,6 +565,23 @@ fn chips(to: Option<Chips>) -> String {
     to.map_or_else(|| "nothing".to_owned(), |to| to.to_string())
 }
 
+/// Refuses a strategy file whose recorded game is not `config`'s by its config hash
+/// ([`checkpoint::config_hash`], DECISIONS P113). A file that records none passes.
+fn check_game(config: &GameConfig, game: Option<&GameIdentity>) -> Result<(), FormationError> {
+    let Some(game) = game else {
+        return Ok(());
+    };
+    let expected = checkpoint::config_hash(config);
+    if game.config_hash != expected {
+        return Err(FormationError::OtherGame {
+            name: config.name.clone(),
+            file: game.config_hash,
+            config: expected,
+        });
+    }
+    Ok(())
+}
+
 fn check_config(config: &GameConfig, found: &str) -> Result<(), FormationError> {
     if found != config.name {
         return Err(FormationError::Mismatch {
@@ -573,7 +604,9 @@ pub fn reach_in(
     for node in &strategy.nodes {
         walker.decision(node)?;
     }
-    walker.finish(formations)
+    let reach = walker.finish(formations)?;
+    check_game(config, strategy.game.as_ref())?;
+    Ok(reach)
 }
 
 /// As [`reach_in`], for the strategy file at `path`, read a decision at a time: the whole
@@ -599,6 +632,7 @@ pub fn reach_from(
     let header = read?;
     check_config(config, header.config.as_deref().unwrap_or_default())?;
     let reach = walker.finish(formations)?;
+    check_game(config, header.game.as_ref())?;
     let source = Source {
         file: path
             .file_name()
@@ -606,6 +640,7 @@ pub fn reach_from(
             .unwrap_or_default(),
         iterations: header.iterations.unwrap_or_default(),
         seed: header.seed.unwrap_or_default(),
+        game: header.game,
     };
     Ok((reach, source))
 }

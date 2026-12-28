@@ -5,6 +5,8 @@
 //! class, in plain text as `inspect` prints a postflop node (DECISIONS P74). With `--against`, it
 //! also compares one action with a range file's range, as the M7 gate reads a recorded chart:
 //! both frequencies over the actor's range, and a grid of the difference per class.
+//!
+//! It takes no config, so the game the file records (DECISIONS P110) is shown, not checked.
 
 use std::path::PathBuf;
 
@@ -12,7 +14,7 @@ use anyhow::{Context, Result, anyhow};
 use clap::{Args as ClapArgs, ValueEnum};
 use pk_core::{HandClass, NUM_CLASSES};
 use pk_game::RangeFile;
-use pk_preflop::StrategyFile;
+use pk_preflop::{GameIdentity, StrategyFile};
 
 use crate::format::{self, field, list, share, thousands};
 
@@ -66,6 +68,7 @@ pub fn run(args: &Args) -> Result<()> {
             args.file.display()
         ),
     );
+    field("Game", game(file.game.as_ref()));
     let place = if node.path.is_empty() {
         "the root".to_string()
     } else {
@@ -177,4 +180,13 @@ pub fn run(args: &Args) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The game a strategy file records, or that it records none.
+fn game(game: Option<&GameIdentity>) -> String {
+    match game {
+        Some(game) => game.to_string(),
+        None => "not recorded: the file was written before strategy files recorded their game"
+            .to_string(),
+    }
 }
