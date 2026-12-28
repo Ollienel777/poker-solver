@@ -297,6 +297,153 @@ fn a_multithreaded_solve_killed_without_warning_resumes_from_its_last_checkpoint
     );
 }
 
+#[test]
+fn a_stop_file_stops_the_solve_with_a_checkpoint_that_a_resume_goes_on_from() {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let scratch = scratch("stop-file");
+    let dir = scratch.join("run");
+    let stop = scratch.join("STOP");
+    let solve = |iterations: &str, extra: &[&str]| {
+        let mut args = vec![
+            "solve-preflop",
+            "--config",
+            "hu",
+            "--categories",
+            "--iterations",
+        ];
+        args.push(iterations);
+        args.extend(["--threads", "1", "--checkpoint-dir", arg(&dir)]);
+        args.extend(extra);
+        args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>()
+    };
+    // A solve of hours, stopped by the file once it runs.
+    let mut child = Command::new(env!("CARGO_BIN_EXE_solver"))
+        .args(solve("1,000,000,000", &["--stop-file", arg(&stop)]))
+        .current_dir(common::root())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    std::fs::write(&stop, "").unwrap();
+    let asked = Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if asked.elapsed() > Duration::from_secs(60) {
+            child.kill().unwrap();
+            panic!("the solve did not stop within a minute of the stop file");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let output = child.wait_with_output().unwrap();
+    let run = Run {
+        code: output.status.code().unwrap(),
+        stdout: String::from_utf8(output.stdout).unwrap(),
+        stderr: String::from_utf8(output.stderr).unwrap(),
+    }
+    .succeeded();
+    println!(
+        "stopped {:.2?} after the stop file appeared",
+        asked.elapsed()
+    );
+    let stopped = newest_checkpoint(&dir);
+    assert!(stopped > 0 && stopped < 1_000_000_000, "{stopped}");
+    assert!(
+        value(&run, "Stopped").starts_with(&format!(
+            "{} appeared, so the solve stopped at {} of 1,000,000,000 iterations",
+            stop.display(),
+            thousands(stopped)
+        )),
+        "{}",
+        value(&run, "Stopped")
+    );
+    assert!(value(&run, "Ran").starts_with(&format!("{} iterations in ", thousands(stopped))));
+    assert!(!stop.exists(), "the stop file is removed once answered");
+    assert!(
+        dir.join(pk_preflop::StrategyFile::file_name(stopped))
+            .exists()
+    );
+
+    // A stop file there before the solve starts is refused, and the folder is untouched.
+    std::fs::write(&stop, "").unwrap();
+    let total = stopped + 5_000;
+    let args = solve(&total.to_string(), &["--resume", "--stop-file", arg(&stop)]);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let message = solver(&args).failed(1);
+    assert!(
+        message.contains("is there already, so the solve would stop at once"),
+        "{message}"
+    );
+    assert_eq!(newest_checkpoint(&dir), stopped);
+
+    std::fs::remove_file(&stop).unwrap();
+    let run = solver(&args).succeeded();
+    assert!(
+        value(&run, "Resumed").contains(&format!(" at {} iterations", thousands(stopped))),
+        "{}",
+        value(&run, "Resumed")
+    );
+    assert!(value(&run, "Done").starts_with(&format!("{} iterations in ", thousands(total))));
+    assert_eq!(newest_checkpoint(&dir), total);
+}
+
+#[test]
+fn looking_for_a_stop_file_that_never_appears_changes_no_bit_of_the_solve() {
+    // On one thread, a solve that looks for a stop file every second is cut into one-second
+    // pieces, across the epochs' discounts here, and ends with the same regrets and sums.
+    let run = |name: &str, extra: &[&str]| {
+        let dir = scratch(name);
+        let mut args = vec![
+            "solve-preflop",
+            "--config",
+            "hu",
+            "--categories",
+            "--iterations",
+            "300,000",
+            "--threads",
+            "1",
+            "--discount-every",
+            "40,000",
+            "--checkpoint-dir",
+            arg(&dir),
+        ];
+        args.extend(extra);
+        let run = solver(&args).succeeded();
+        assert!(value(&run, "Done").starts_with("300,000 iterations in "));
+        dir
+    };
+    let never = scratch("stop-never").join("STOP");
+    let polled = run("stop-polled", &["--stop-file", arg(&never)]);
+    let plain = run("stop-plain", &[]);
+    let config = pk_game::GameConfig::load(common::root().join("configs/hu.toml")).unwrap();
+    let game =
+        pk_preflop::Game::new(&config, [9, 9, 9], pk_preflop::Game::DEFAULT_MAX_MEMORY).unwrap();
+    let params = pk_preflop::SolveParams {
+        discount_every: 40_000,
+        ..pk_preflop::SolveParams::default()
+    };
+    let load = |dir: &std::path::Path| {
+        let mut solver =
+            pk_preflop::Solver::new(&game, &pk_preflop::HandCategories, params).unwrap();
+        pk_preflop::checkpoint::resume(&mut solver, dir)
+            .unwrap()
+            .unwrap();
+        assert_eq!(solver.iterations(), 300_000);
+        (solver.regrets(), solver.strategy_sums())
+    };
+    let (polled, plain) = (load(&polled), load(&plain));
+    assert!(polled.0 == plain.0, "the regrets differ");
+    assert!(
+        polled
+            .1
+            .iter()
+            .map(|x| x.to_bits())
+            .eq(plain.1.iter().map(|x| x.to_bits())),
+        "the strategy sums differ"
+    );
+}
+
 fn thousands(count: u64) -> String {
     let digits = count.to_string();
     let mut text = String::new();
