@@ -17,7 +17,7 @@
 //!
 //! Given `--stop-file`, it looks for that file every second, and once it is there stops between
 //! iterations, writes a checkpoint, removes the file and ends, as AWS's spot interruption
-//! notice asks (DECISIONS P114). A file there before the solve starts is refused.
+//! notice asks (DECISIONS P115). A file there before the solve starts is refused.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};

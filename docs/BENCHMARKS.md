@@ -847,6 +847,45 @@ An iteration on the bucket files draws one regret-pass deal a seat, so its bucke
 
 So the lookups are worth looking up lazily, as their own ticket. A regret pass looks up every seat's flop, turn and river bucket, while it reads only the buckets of the seats still in on the streets its walk reaches: the traversing seat walks every action, so most passes reach a flop, but a seat folded on every sampled line, or a street no line reaches, is looked up for nothing, and at 8 seats most seats fold before the flop. How many of the lookups a pass reads is what that ticket would count first; it is not measured here.
 
+That ticket was [#125](https://github.com/Ollienel777/poker-solver/issues/125), below. Since it, a deal looks a bucket up only when the walk reads it, so the bench's `deal/…, bucket files` and `deal/…, categories` rows no longer time any lookup, and the subtraction above is made with the rows marked "every bucket read", which draw a deal and then read every seat's bucket on every street, as the deal did when these numbers were taken.
+
+## Lazy bucket lookups (#125)
+
+**What a regret pass reads.** `cargo test --release -p pk-preflop count_the_buckets -- --ignored --nocapture`, on `main` at `60a1898` with only a test-only record of the buckets `Deal::row` reads added, before any change to the lookups. Config A at its 8 seats on M6's bucket files (200 a street, built in the same VM to M6's three hashes), with the strategy pass every 10,000 iterations and the default epochs. The solve was warmed up on 4 threads; at each point its state was frozen, and the regret passes of 10,000 iterations, 80,000 passes on 1 thread, each on its own deal, counted the distinct (seat, street) buckets their walk read:
+
+| Warm-up | Buckets read a pass, of 24 | Unread | Passes that read none |
+| --- | --- | --- | --- |
+| none, every strategy uniform | 10.85 | 54.8% | 0.1% |
+| 200,000 iterations | 9.11 | 62.1% | 4.4% |
+| 2,000,000 iterations | 6.48 | 73.0% | 17.7% |
+
+The share unread grows as the strategies learn to fold. The traversing seat reads the most, since it walks every action: at 2 million, the SB's flop bucket was read on 46% of passes and the BB's on 60%, the other six seats' on 19% to 35%, and every seat's river bucket on 16% to 41%. On hand categories the uniform start gives the same 10.85, since the walk then does not depend on the buckets; after 200,000 iterations it was 10.83.
+
+**Before and after**, measured on 2026-12-28 in a Linux cloud VM: an Intel Xeon at 2.10 GHz, 4 cores, 15.7 GB, Rust 1.101.0, the release and bench profiles. Before is `main` at `60a1898` with the count's test-only record, which compiles out of these builds; after is the lazy lookup. Not the laptop's numbers, and not the VM of #111 above, which ran at 2.30 GHz.
+
+`solver solve-preflop --config a --seed 1 --strategy-interval 10000`, config A at 8 seats on the bucket files, from the start:
+
+| Run | Before | After | Faster |
+| --- | --- | --- | --- |
+| 1 thread, 300,000 iterations, twice (the second time after first) | 38.64 s, 38.08 s: 7,764 and 7,877 a second | 28.34 s, 31.21 s: 10,585 and 9,613 a second | 1.29× by the means |
+| 4 threads, 1,500,000 iterations, one discount | 44.45 s, 33,744 a second | 33.37 s, 44,954 a second | 1.33× |
+
+The 1-thread runs wrote a checkpoint and its strategy file at 300,000 iterations. Before and after, the checkpoints are the same bytes but for the 8 that record the seconds the solve ran (the body hash `eaa7241aa8e6e31b` in both), and the strategy files are the same bytes. These are the first 300,000 iterations, where a pass still reads 9 or 10 of its 24 buckets; later in a run it reads fewer, so the gain there should be larger, up to the bound of #68.
+
+`cargo bench -p pk-preflop --bench iteration`, run twice for each build, alternately, before first; each cell is criterion's estimate in the two runs:
+
+| Benchmark | Before | After |
+| --- | --- | --- |
+| one iteration, heads-up, hand categories | 5.41, 5.17 µs | 5.41, 5.45 µs |
+| one iteration, heads-up, bucket files | 8.80, 9.12 µs | 8.45, 9.40 µs |
+| one iteration, 3-handed, hand categories | 8.89, 7.89 µs | 7.72, 7.63 µs |
+| one iteration, 3-handed, bucket files | 15.06, 15.52 µs | 12.09, 12.58 µs |
+| `Deal::draw` at 8 seats, ranks only | 835, 727 ns | 718, 916 ns |
+| `Deal::draw` at 8 seats, bucket files | 6.51, 6.88 µs, every bucket looked up | 0.83, 0.79 µs, none |
+| the same, every bucket read | | 6.36, 7.22 µs |
+
+Heads-up a pass reads most of its 6 buckets, and the iteration does not change beyond the VM's noise; 3-handed it is about 19% faster. The bench has no 8-seat iteration, which is what the config A runs are for. The "every bucket read" row costs what the eager deal did, so the memo itself adds little.
+
 ## The runs of the M7 gate
 
 The M7 gate ([#65](https://github.com/Ollienel777/poker-solver/issues/65)) asks for plausible heads-up ranges against a chart recorded by hand, within the tolerance written on the issue before the run (5 points on the button's opening and the big blind's defending frequencies); checkpoints that resume after a kill; and the memory and time per iteration, extrapolated to 8 players. The chart ([#64](https://github.com/Ollienel777/poker-solver/issues/64)) is not recorded yet, so the first part waits on it; these are the runs it will be read from.

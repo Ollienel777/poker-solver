@@ -97,9 +97,11 @@ fn two_lines_that_share_a_postflop_tree_read_and_write_its_rows() {
     // holds the same hand on both lines, and so does the BB.
     let mut rng = ChaCha8Rng::seed_from_u64(3);
     let deal = Deal::draw(&mut rng, 4, Some(&HandCategories));
-    let mut swapped = deal;
+    // Nothing is looked up yet, so swapping the cards swaps the buckets the walk will read.
+    assert_eq!(deal.looked_up.get(), 0);
+    let mut swapped = deal.clone();
     swapped.classes.swap(2, 3);
-    swapped.buckets.swap(2, 3);
+    swapped.holes.swap(2, 3);
     swapped.ranks.swap(2, 3);
     let fresh = || Solver::new(&game, &HandCategories, params(1)).unwrap();
 
@@ -268,25 +270,96 @@ fn strategies_are_distributions_and_threads_run() {
 }
 
 #[test]
-fn deals_are_distinct_cards_and_classes_follow_the_cards() {
+fn deals_are_distinct_cards_and_classes_and_buckets_follow_the_cards() {
     let mut rng = ChaCha8Rng::seed_from_u64(9);
-    for _ in 0..2_000 {
-        let mut copy = rng.clone();
-        let deal = Deal::draw(&mut rng, 3, Some(&HandCategories));
-        // Redo the shuffle by hand: 11 distinct cards.
-        let mut deck: Vec<usize> = (0..NUM_CARDS).collect();
-        for i in 0..11 {
-            let j = i + uniform(&mut copy, NUM_CARDS - i);
-            deck.swap(i, j);
+    for seats in [3, 8] {
+        let cards = 2 * seats + 5;
+        for _ in 0..2_000 {
+            let mut copy = rng.clone();
+            let deal = Deal::draw(&mut rng, seats, Some(&HandCategories));
+            // The lookups draw nothing: the generator is where the shuffle left it.
+            let after = rng.clone();
+            deal.look_up_every_bucket();
+            assert_eq!(rng, after);
+            // Redo the shuffle by hand: distinct cards.
+            let mut deck: Vec<usize> = (0..NUM_CARDS).collect();
+            for i in 0..cards {
+                let j = i + uniform(&mut copy, NUM_CARDS - i);
+                deck.swap(i, j);
+            }
+            let mut seen = std::collections::HashSet::new();
+            assert!(deck[..cards].iter().all(|&c| seen.insert(c)));
+            let set = |cards: &[usize]| {
+                (cards.iter()).fold(CardSet::EMPTY, |set, &c| {
+                    union(set, CardSet::single(Card::from_index(c)))
+                })
+            };
+            for seat in 0..seats {
+                let combo = Combo::new(
+                    Card::from_index(deck[2 * seat]),
+                    Card::from_index(deck[2 * seat + 1]),
+                );
+                assert_eq!(deal.classes[seat] as usize, HandClass::of(combo).index());
+                // Each bucket is the abstraction's for the seat's cards and the street's board,
+                // as the eager deal looked it up.
+                let hole = set(&deck[2 * seat..2 * seat + 2]);
+                for street in Street::ALL {
+                    let board = set(&deck[2 * seats..2 * seats + 3 + street_index(street)]);
+                    assert_eq!(
+                        deal.bucket(street, seat),
+                        HandCategories.bucket(street, hole, board)
+                    );
+                }
+            }
         }
-        let mut seen = std::collections::HashSet::new();
-        assert!(deck[..11].iter().all(|&c| seen.insert(c)));
-        for seat in 0..3 {
-            let combo = Combo::new(
-                Card::from_index(deck[2 * seat]),
-                Card::from_index(deck[2 * seat + 1]),
-            );
-            assert_eq!(deal.classes[seat] as usize, HandClass::of(combo).index());
+    }
+}
+
+/// An abstraction that counts the buckets looked up in it.
+struct Counting<'a> {
+    inner: &'a dyn CardAbstraction,
+    lookups: std::sync::atomic::AtomicU64,
+}
+
+impl CardAbstraction for Counting<'_> {
+    fn buckets(&self, street: Street) -> usize {
+        self.inner.buckets(street)
+    }
+
+    fn bucket(&self, street: Street, hole: CardSet, board: CardSet) -> u16 {
+        self.lookups.fetch_add(1, Ordering::Relaxed);
+        self.inner.bucket(street, hole, board)
+    }
+
+    fn fingerprint(&self) -> u64 {
+        self.inner.fingerprint()
+    }
+}
+
+#[test]
+fn a_bucket_is_looked_up_once_and_only_when_read() {
+    // In random order, with repeats, each of a deal's buckets is looked up the first time it
+    // is read, and gives the same bucket every time.
+    let counting = Counting {
+        inner: &HandCategories,
+        lookups: Default::default(),
+    };
+    let mut rng = ChaCha8Rng::seed_from_u64(13);
+    for _ in 0..500 {
+        let deal = Deal::draw(&mut rng, 8, Some(&counting));
+        let eager = deal.clone();
+        eager.look_up_every_bucket();
+        let mut read = 0u32;
+        for _ in 0..40 {
+            let (seat, s) = (uniform(&mut rng, 8), uniform(&mut rng, 3));
+            let before = counting.lookups.load(Ordering::Relaxed);
+            let bucket = deal.bucket(Street::ALL[s], seat);
+            let looked_up = counting.lookups.load(Ordering::Relaxed) - before;
+            let bit = 1 << (3 * seat + s);
+            assert_eq!(looked_up, u64::from(read & bit == 0));
+            read |= bit;
+            assert_eq!(deal.looked_up.get(), read);
+            assert_eq!(bucket, eager.buckets[seat][s].get());
         }
     }
 }
@@ -581,4 +654,260 @@ fn a_3_handed_regret_pass_is_an_unbiased_estimate_of_its_seats_value() {
     // Where the other seats' strategies are pure on a deal, every draw is the exact value; the
     // check has teeth only where they vary, which is most of the time.
     assert!(varied * 3 >= checks * 2, "{varied} of {checks} vary");
+}
+
+/// FNV-1a hashes of a solver's regrets and strategy sums, as the golden tests record them.
+fn hashes(solver: &Solver) -> (u64, u64) {
+    let regrets = solver
+        .regrets()
+        .iter()
+        .fold(FNV_OFFSET, |hash, r| fnv1a(hash, &r.to_le_bytes()));
+    let sums = solver.strategy_sums().iter().fold(FNV_OFFSET, |hash, s| {
+        fnv1a(hash, &s.to_bits().to_le_bytes())
+    });
+    (regrets, sums)
+}
+
+#[test]
+fn a_4_handed_solve_is_the_one_before_bucket_lookups_were_lazy_bit_for_bit() {
+    // The hashes were recorded on `main` at 60a1898, where a regret pass's deal looked up
+    // every seat's bucket on every street before the walk (#125), from the same run.
+    let game = Game::new(&four_handed(), [9, 9, 9], Game::DEFAULT_MAX_MEMORY).unwrap();
+    let mut solver = Solver::new(&game, &HandCategories, params(2)).unwrap();
+    solver.run(3_000, 1);
+    let (regrets, sums) = hashes(&solver);
+    assert_eq!(
+        (regrets, sums),
+        (0xa811_4944_233c_addc, 0x739b_c07c_d049_5c22),
+        "{regrets:#018x} {sums:#018x}"
+    );
+}
+
+/// Config A at its 8 seats, on hand categories: about 0.6 GB.
+fn eight_handed() -> Game {
+    Game::new(&load("a"), [9, 9, 9], Game::DEFAULT_MAX_MEMORY).unwrap()
+}
+
+#[test]
+#[ignore = "slow"]
+fn an_8_handed_solve_is_the_one_before_bucket_lookups_were_lazy_bit_for_bit() {
+    // As the 4-handed test, at config A's 8 seats, where most seats fold before the flop and
+    // most of a deal's buckets go unread. Recorded on `main` at 60a1898.
+    let game = eight_handed();
+    let params = SolveParams {
+        strategy_interval: 1_000,
+        ..params(12)
+    };
+    let mut solver = Solver::new(&game, &HandCategories, params).unwrap();
+    solver.run(20_000, 1);
+    let (regrets, sums) = hashes(&solver);
+    assert_eq!(
+        (regrets, sums),
+        (0xe7c7_dc49_e2de_319c, 0xa494_16b0_8c2c_edd0),
+        "{regrets:#018x} {sums:#018x}"
+    );
+}
+
+/// How many of a deal's `3 × seats` buckets the regret passes of `iterations` iterations read,
+/// each pass on its own deal from a generator of seed `seed`, on `solver`'s state as it stands:
+/// the passes set their regrets aside and never add them. Returns a histogram of the buckets a
+/// pass read, and the passes that read each street, by seat and street.
+fn bucket_reads(solver: &Solver, iterations: u64, seed: u64) -> (Vec<u64>, [[u64; 3]; MAX_SEATS]) {
+    let seats = solver.game().seats();
+    let mut histogram = vec![0u64; 3 * seats + 1];
+    let mut by_street = [[0u64; 3]; MAX_SEATS];
+    let mut rng = ChaCha8Rng::seed_from_u64(seed);
+    let mut pending = Pending::new();
+    for _ in 0..iterations {
+        for seat in 0..seats {
+            let deal = Deal::draw(&mut rng, seats, Some(solver.abstraction()));
+            BUCKET_READS.with(|reads| reads.set(0));
+            solver.regret_walk(Game::ROOT, seat, None, &deal, &mut rng, &mut pending);
+            pending.clear();
+            let reads = BUCKET_READS.with(|reads| reads.get());
+            histogram[reads.count_ones() as usize] += 1;
+            for (s, counts) in by_street.iter_mut().enumerate() {
+                for (street, count) in counts.iter_mut().enumerate() {
+                    *count += u64::from(reads >> (3 * s + street) & 1);
+                }
+            }
+        }
+    }
+    (histogram, by_street)
+}
+
+#[test]
+#[ignore = "slow"]
+fn count_the_buckets_an_8_handed_regret_pass_reads() {
+    // The count #125 asks for before any change: of the 24 buckets a regret pass's deal looks
+    // up at 8 seats, how many the walk reads. On M6's bucket files when `buckets/` at the
+    // workspace's root holds them, else on hand categories; counted over 10,000 iterations, 8
+    // passes each, at several points of a solve warmed up on every thread the machine has,
+    // since strategies near the uniform start fold less and so read more.
+    //
+    // cargo test --release -p pk-preflop count_the_buckets -- --ignored --nocapture
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../buckets");
+    let files = crate::BucketFiles::open(&dir).ok();
+    let (abstraction, name): (&dyn CardAbstraction, &str) = match &files {
+        Some(files) => (files, "M6's bucket files"),
+        None => (&HandCategories, "hand categories"),
+    };
+    let buckets = Street::ALL.map(|street| abstraction.buckets(street));
+    let game = Game::new(&load("a"), buckets, 10_000_000_000).unwrap();
+    let params = SolveParams {
+        strategy_interval: 10_000,
+        ..SolveParams::default()
+    };
+    let mut solver = Solver::new(&game, abstraction, params).unwrap();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    println!("config A, 8 seats, on {name}; warm-up on {threads} threads");
+    let passes = 10_000 * 8;
+    for warmed in [0, 200_000, 2_000_000] {
+        solver.run(warmed - solver.iterations(), threads);
+        let (histogram, by_street) = bucket_reads(&solver, 10_000, 99);
+        let total: u64 = (histogram.iter().enumerate())
+            .map(|(reads, &n)| reads as u64 * n)
+            .sum();
+        let mean = total as f64 / passes as f64;
+        println!(
+            "after {warmed} iterations: {mean:.2} of 24 buckets read a pass, {:.1}% unread",
+            100.0 * (1.0 - mean / 24.0)
+        );
+        println!("  histogram, buckets read: passes");
+        for (reads, &n) in histogram.iter().enumerate().filter(|&(_, &n)| n > 0) {
+            println!(
+                "    {reads:2}: {n:6} ({:.1}%)",
+                100.0 * n as f64 / passes as f64
+            );
+        }
+        for (street, label) in ["flop", "turn", "river"].iter().enumerate() {
+            let reads: Vec<String> = (0..8)
+                .map(|seat| {
+                    format!(
+                        "{:.1}%",
+                        100.0 * by_street[seat][street] as f64 / passes as f64
+                    )
+                })
+                .collect();
+            println!("  {label} read, seat 0 to 7: {}", reads.join(", "));
+        }
+        assert_eq!(histogram.iter().sum::<u64>(), passes);
+    }
+}
+
+#[test]
+fn a_regret_pass_looks_up_the_buckets_it_reads_and_no_others() {
+    // On a 4-handed solve 2,000 iterations in, each regret pass calls the abstraction once for
+    // each bucket the walk reads, and the deal has looked up just those.
+    let game = Game::new(&four_handed(), [9, 9, 9], Game::DEFAULT_MAX_MEMORY).unwrap();
+    let counting = Counting {
+        inner: &HandCategories,
+        lookups: Default::default(),
+    };
+    let mut solver = Solver::new(&game, &counting, params(2)).unwrap();
+    solver.run(2_000, 1);
+    // Counted with the abstraction in the way, the solve is the one without it.
+    let mut plain = Solver::new(&game, &HandCategories, params(2)).unwrap();
+    plain.run(2_000, 1);
+    assert_eq!(hashes(&solver), hashes(&plain));
+    let mut rng = ChaCha8Rng::seed_from_u64(17);
+    let mut pending = Pending::new();
+    let (mut total, mut unread) = (0, 0);
+    for _ in 0..2_000 {
+        for seat in 0..4 {
+            let deal = Deal::draw(&mut rng, 4, Some(&counting));
+            let before = counting.lookups.load(Ordering::Relaxed);
+            BUCKET_READS.with(|reads| reads.set(0));
+            solver.regret_walk(Game::ROOT, seat, None, &deal, &mut rng, &mut pending);
+            pending.clear();
+            let reads = BUCKET_READS.with(|reads| reads.get());
+            let looked_up = counting.lookups.load(Ordering::Relaxed) - before;
+            assert_eq!(looked_up, u64::from(reads.count_ones()));
+            assert_eq!(deal.looked_up.get(), reads);
+            total += looked_up;
+            unread += 12 - looked_up;
+        }
+    }
+    // The walks reach the streets: most passes read a bucket, and some go unread.
+    assert!(total > 0 && unread > 0, "{total} read, {unread} not");
+}
+
+/// The value and the regrets set aside of regret passes on `solver` as it stands, which they
+/// do not change: pass `i` is seat `i mod seats`'s, on a generator of seed 23 set to stream
+/// `i`. With `eager`, each deal looks up every bucket before its walk, as `Deal::draw` did
+/// before the lookups were lazy, on one thread; without, the passes are taken from a counter
+/// by `threads` threads, each walk looking its buckets up as it reads them.
+fn passes(
+    solver: &Solver,
+    count: u64,
+    eager: bool,
+    threads: usize,
+) -> Vec<(u64, Vec<(usize, u64)>)> {
+    let seats = solver.game().seats();
+    let pass = |i: u64, pending: &mut Pending| {
+        let mut rng = ChaCha8Rng::seed_from_u64(23);
+        rng.set_stream(i);
+        let deal = Deal::draw(&mut rng, seats, Some(solver.abstraction()));
+        if eager {
+            deal.look_up_every_bucket();
+        }
+        let seat = (i % seats as u64) as usize;
+        let value = solver.regret_walk(Game::ROOT, seat, None, &deal, &mut rng, pending);
+        let found = pending
+            .drain(..)
+            .map(|(entry, r)| (entry, r.to_bits()))
+            .collect();
+        (value.to_bits(), found)
+    };
+    let next = AtomicU64::new(0);
+    let out = std::sync::Mutex::new(vec![None; count as usize]);
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                let mut pending = Pending::new();
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    if i >= count {
+                        break;
+                    }
+                    let found = pass(i, &mut pending);
+                    out.lock().unwrap()[i as usize] = Some(found);
+                }
+            });
+        }
+    });
+    out.into_inner()
+        .unwrap()
+        .into_iter()
+        .map(Option::unwrap)
+        .collect()
+}
+
+#[test]
+fn lazy_lookups_on_threads_give_the_passes_of_eager_ones() {
+    // A solve on several threads is not the same twice (DECISIONS P107), so the threads are
+    // checked on a solver whose state does not move: every regret pass, its value and every
+    // regret it sets aside, is the same bit for bit with lazy lookups on 4 threads as with
+    // eager ones on 1.
+    let game = Game::new(&four_handed(), [9, 9, 9], Game::DEFAULT_MAX_MEMORY).unwrap();
+    let mut solver = Solver::new(&game, &HandCategories, params(3)).unwrap();
+    solver.run(2_000, 1);
+    let eager = passes(&solver, 20_000, true, 1);
+    assert_eq!(passes(&solver, 20_000, false, 4), eager);
+    assert!(eager.iter().any(|(_, found)| !found.is_empty()));
+}
+
+#[test]
+#[ignore = "slow"]
+fn lazy_lookups_on_threads_give_the_passes_of_eager_ones_at_8_seats() {
+    let game = eight_handed();
+    let params = SolveParams {
+        strategy_interval: 1_000,
+        ..params(14)
+    };
+    let mut solver = Solver::new(&game, &HandCategories, params).unwrap();
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get().max(2));
+    solver.run(50_000, threads);
+    let eager = passes(&solver, 100_000, true, 1);
+    assert_eq!(passes(&solver, 100_000, false, threads), eager);
 }

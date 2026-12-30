@@ -2,7 +2,7 @@
 
 `aws/` launches a preflop solve on one EC2 instance, prints what it will cost first, and makes
 sure the instance does not outlive the run ([#70](https://github.com/Ollienel777/poker-solver/issues/70),
-DECISIONS P114). A forgotten $4-an-hour instance costs about $3,000 a month, so every path out of
+DECISIONS P115). A forgotten $4-an-hour instance costs about $3,000 a month, so every path out of
 a run ends in a shutdown, and every shutdown terminates the instance.
 
 Everything is Python 3 with the standard library only, and the AWS CLI. The laptop needs the CLI

@@ -9,10 +9,12 @@
 //! - `deal`: `Deal::draw` at 2, 3 and 8 seats: without an abstraction, what a strategy pass
 //!   draws; with [`RanksOnly`], an abstraction that puts every hand in bucket 0, so that the
 //!   deal adds each seat's hand rank and nothing else; with hand categories; and with the bucket
-//!   files when they are there, what a regret pass draws on a real solve. The difference between
-//!   the bucket files and ranks only is what the bucket lookups cost a deal, and between ranks
-//!   only and no abstraction what the hand ranks do; an iteration draws one regret pass's deal
-//!   a seat.
+//!   files when they are there, what a regret pass draws on a real solve. Since #125 a deal looks
+//!   a bucket up only when the walk reads it, so those rows no longer time a lookup; the rows
+//!   marked "every bucket read" draw the deal and then read every seat's bucket on every
+//!   street, the work the deal did before. The difference between such a row and ranks only is
+//!   what looking every bucket up costs a deal, and between ranks only and no abstraction what
+//!   the hand ranks do.
 //!
 //! `docs/BENCHMARKS.md` records the numbers. The solver is timed as the solve runs it, with
 //! [`Solver::run`]: every timed call runs the next iteration, so the samples are of successive
@@ -128,6 +130,23 @@ fn bench_deal(c: &mut Criterion, name: &str, abstraction: Option<&dyn CardAbstra
     group.finish();
 }
 
+/// Times `Deal::draw` and a read of every seat's bucket on every street, at each of
+/// [`DEAL_SEATS`] on `abstraction`, as `deal/<seats> seats, <name>, every bucket read`: what a
+/// deal cost before its lookups were lazy.
+fn bench_eager_deal(c: &mut Criterion, name: &str, abstraction: &dyn CardAbstraction) {
+    let mut group = c.benchmark_group("deal");
+    for seats in DEAL_SEATS {
+        let mut rng = ChaCha8Rng::seed_from_u64(1);
+        group.bench_function(format!("{seats} seats, {name}, every bucket read"), |b| {
+            b.iter(|| {
+                let deal = Deal::draw(&mut rng, black_box(seats), Some(abstraction));
+                black_box(deal.look_up_every_bucket())
+            })
+        });
+    }
+    group.finish();
+}
+
 fn bench_preflop(c: &mut Criterion) {
     let files = bucket_files();
     let configs = [("heads-up", heads_up()), ("3-handed", three_handed())];
@@ -140,8 +159,10 @@ fn bench_preflop(c: &mut Criterion) {
     bench_deal(c, "no abstraction", None);
     bench_deal(c, "ranks only", Some(&RanksOnly));
     bench_deal(c, "categories", Some(&HandCategories));
+    bench_eager_deal(c, "categories", &HandCategories);
     if let Some(files) = &files {
         bench_deal(c, "bucket files", Some(files));
+        bench_eager_deal(c, "bucket files", files);
     }
 }
 
