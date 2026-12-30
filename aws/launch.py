@@ -429,6 +429,7 @@ class Launcher:
         memory_gb: Optional[float],
         bucket_files: bool,
         cap_hours: Optional[float],
+        idle_minutes: float = IDLE_MINUTES,
     ) -> Tuple[cost.InstanceType, Optional[str], cost.Estimate]:
         """Prints the instance, its memory, the price, the time and the cost; the instance
         type, the zone to launch in and the estimate. Raises if the run would not fit."""
@@ -504,7 +505,7 @@ class Launcher:
             raise LaunchError(f"the cap is under {STOP_MINUTES + 5} minutes")
         for line in cost.describe(estimate):
             self.out(line)
-        self.out(f"Shutdown     on completion, by the run; after {IDLE_MINUTES} idle minutes, by "
+        self.out(f"Shutdown     on completion, by the run; after {idle_minutes:g} idle minutes, by "
                  f"the watchdog; {STOP_MINUTES} minutes before the cap, the solve checkpoints and "
                  f"ends; at the cap the system powers off; each shutdown terminates the instance")
         if spot:
@@ -578,7 +579,8 @@ class Launcher:
         check_run_name(a.run)
         check_solver_args(a.solver_args)
         self.plan(a.run, a.config, a.iterations, 0, a.instance_type, not a.on_demand,
-                  a.solver_args, a.speed, self.memory(a), a.buckets is not None, a.max_hours)
+                  a.solver_args, a.speed, self.memory(a), a.buckets is not None, a.max_hours,
+                  a.idle_minutes)
 
     def launch(self, a: argparse.Namespace) -> Optional[dict]:
         check_run_name(a.run)
@@ -593,7 +595,7 @@ class Launcher:
         memory_gb = self.memory(a)
         instance, zone, estimate = self.plan(
             a.run, a.config, a.iterations, 0, a.instance_type, not a.on_demand, a.solver_args,
-            a.speed, memory_gb, digest is not None, a.max_hours)
+            a.speed, memory_gb, digest is not None, a.max_hours, a.idle_minutes)
         self.out(f"Source       commit {commit[:12]}, built on the instance")
         if self.git("status", "--porcelain", "--untracked-files=no"):
             self.out("             uncommitted changes are not in it")
@@ -659,7 +661,7 @@ class Launcher:
             a.run, settings["config"], int(settings["iterations"]), start,
             a.instance_type or settings["instance_type"], spot, settings.get("solver_args", []),
             a.speed or settings.get("speed"), a.memory_gb or settings.get("memory_gb"),
-            bool(settings.get("buckets")), a.max_hours)
+            bool(settings.get("buckets")), a.max_hours, a.idle_minutes)
         if not self.confirm(a.yes):
             self.out("Nothing launched.")
             return None

@@ -187,6 +187,10 @@ class LaunchTest(unittest.TestCase):
         self.assertEqual(self.aws.made("ec2", "run-instances"), [])
         self.assertEqual(self.aws.made("s3", "cp"), [])
 
+    def test_the_shutdown_line_gives_the_idle_minutes_asked_for(self):
+        self.launcher().estimate(self.args("estimate", "--idle-minutes", "5"))
+        self.assertIn("after 5 idle minutes, by the watchdog", self.line("Shutdown"))
+
     def test_a_launch_asks_and_launches_nothing_without_yes(self):
         self.answers = ["no"]
         self.assertIsNone(self.launcher().launch(self.args()))
