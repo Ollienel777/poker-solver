@@ -10,26 +10,46 @@ It runs beside the runner, and does not depend on it.
   watchdog fires when nothing is left running: a solve that crashed, a runner that hung, a
   shutdown that did not happen. If the instance is still up 3 minutes after the shutdown, it
   powers off at once, without stopping the services.
+- **Record.** Just before that shutdown it leaves the run's record in S3, since the runner,
+  hung or dead, will not: a `status.json` whose outcome is `idle`, with the reason, the time and
+  the newest checkpoint's iterations, and the solve and boot logs. It never writes over a final
+  status the runner wrote (`work/status.json` is there). The uploads run at once, side by side,
+  and whatever has not finished in `RECORD_SECONDS` (20) is killed: the shutdown matters more
+  than the record, so a failed or hanging upload delays it by 20 seconds at most.
 - **Cap.** `--stop-minutes` (10) before `--cap-minutes` since boot, it writes the cap flag and
   the stop file, so that the solver checkpoints and ends and the runner syncs and shuts down.
   At the cap itself the instance powers off whatever happens, by the `shutdown` the user data
   scheduled at boot.
 
-    python3 watchdog.py --cap-minutes 180 --stop-file /run/pk/stop --flag /run/pk/capped
+    python3 watchdog.py --cap-minutes 180 --stop-file /run/pk/stop --flag /run/pk/capped \
+        --bucket BUCKET --run RUN
+
+It imports nothing of the runner's, so that no fault there can stop the net under it.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
+import re
 import subprocess
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Optional, Tuple
+from typing import Callable, List, Optional, Sequence, Tuple
+
+from imds import Imds
 
 SAMPLE_SECONDS = 60.0
 FORCE_AFTER_SECONDS = 180.0
+# The most the record may hold the shutdown up. Each upload is a small file, a second or two
+# with the AWS CLI's start, and they run side by side.
+RECORD_SECONDS = 20.0
+
+# As runner.py's, whose checkpoint names these are.
+_CHECKPOINT = re.compile(r"^checkpoint-(\d{12})\.pkc$")
 
 
 def log(message: str) -> None:
@@ -82,6 +102,92 @@ class IdleMeter:
         return self.idle_since is not None and now - self.idle_since >= self.idle_seconds
 
 
+def newest_checkpoint(folder: Path) -> Optional[int]:
+    """The iterations of the newest checkpoint in `folder`, or None."""
+    if not folder.is_dir():
+        return None
+    found = [_CHECKPOINT.match(path.name) for path in folder.iterdir()]
+    return max((int(match.group(1)) for match in found if match), default=None)
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+class Recorder:
+    """Leaves an idle run's record in S3: its status and its logs, within `seconds`."""
+
+    def __init__(
+        self,
+        bucket: str,
+        run: str,
+        instance: str,
+        work: Path,
+        boot_log: Path,
+        aws: Sequence[str] = ("aws",),
+        seconds: float = RECORD_SECONDS,
+        clock: Callable[[], float] = time.monotonic,
+    ):
+        self.prefix = f"s3://{bucket}/runs/{run}/"
+        self.instance = instance
+        self.work = work
+        self.boot_log = boot_log
+        self.aws = list(aws)
+        self.seconds = seconds
+        self.clock = clock
+
+    def uploads(self, reason: str) -> List[Tuple[Path, str]]:
+        """The files to upload and where to: the status first, unless the runner wrote its
+        own, then the logs that are there."""
+        uploads = []
+        if not (self.work / "status.json").exists():
+            status = {
+                "outcome": "idle",
+                "reason": reason,
+                "iterations": newest_checkpoint(self.work / "checkpoints"),
+                "instance": self.instance,
+                "finished": now_iso(),
+            }
+            path = self.work / "idle-status.json"
+            try:
+                path.write_text(json.dumps(status, indent=2) + "\n")
+                uploads.append((path, "status.json"))
+            except OSError as error:
+                log(f"could not write the status: {error}")
+        else:
+            log("the runner wrote the run's status: leaving it")
+        for path, key in ((self.work / "solve.log", f"logs/{self.instance}.log"),
+                          (self.boot_log, f"logs/{self.instance}-boot.log")):
+            if path.exists():
+                uploads.append((path, key))
+        return uploads
+
+    def __call__(self, reason: str) -> None:
+        deadline = self.clock() + self.seconds
+        started = []
+        for path, key in self.uploads(reason):
+            argv = self.aws + ["s3", "cp", str(path), self.prefix + key, "--only-show-errors"]
+            try:
+                process = subprocess.Popen(argv, stdin=subprocess.DEVNULL,
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except OSError as error:
+                log(f"could not upload {key}: {error}")
+                continue
+            started.append((key, process))
+        for key, process in started:
+            try:
+                code = process.wait(timeout=max(0.0, deadline - self.clock()))
+            except subprocess.TimeoutExpired:
+                process.kill()
+                try:
+                    process.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    pass
+                log(f"gave up on uploading {key} after {self.seconds:g} s")
+                continue
+            log(f"uploaded {key}" if code == 0 else f"could not upload {key}: exit {code}")
+
+
 def shutdown(reason: str) -> None:
     subprocess.run(["shutdown", "-h", "now", f"pk-watchdog: {reason}"], check=False)
 
@@ -105,6 +211,7 @@ class Watchdog:
         sleep: Callable[[float], None] = time.sleep,
         shutdown: Callable[[str], None] = shutdown,
         force_poweroff: Callable[[], None] = force_poweroff,
+        record: Optional[Callable[[str], None]] = None,
         sample_seconds: float = SAMPLE_SECONDS,
         force_after_seconds: float = FORCE_AFTER_SECONDS,
     ):
@@ -117,6 +224,7 @@ class Watchdog:
         self.sleep = sleep
         self.shutdown = shutdown
         self.force_poweroff = force_poweroff
+        self.record = record
         self.sample_seconds = sample_seconds
         self.force_after_seconds = force_after_seconds
         self.stopped = False
@@ -137,6 +245,11 @@ class Watchdog:
             minutes = self.meter.idle_seconds / 60
             reason = f"idle for {minutes:g} minutes"
             log(f"{reason}, under {self.meter.idle_cores:g} cores busy: shutting down")
+            if self.record is not None:
+                try:
+                    self.record(reason)
+                except Exception as error:  # noqa: BLE001 - nothing may stop the shutdown
+                    log(f"could not leave the record in S3: {type(error).__name__}: {error}")
             self.shutdown(reason)
             self.sleep(self.force_after_seconds)
             log("still up after the shutdown: powering off at once")
@@ -157,8 +270,16 @@ def main(argv: Optional[list] = None) -> int:
     parser.add_argument("--idle-cores", type=float, default=0.5)
     parser.add_argument("--stop-file", type=Path, required=True)
     parser.add_argument("--flag", type=Path, required=True)
+    parser.add_argument("--bucket", help="the run's bucket, for the record of an idle shutdown")
+    parser.add_argument("--run", help="the run's name, for the record")
+    parser.add_argument("--work", type=Path, default=Path("/opt/pk"))
+    parser.add_argument("--boot-log", type=Path, default=Path("/var/log/cloud-init-output.log"))
     args = parser.parse_args(argv)
     cpus = os.cpu_count() or 1
+    record = None
+    if args.bucket and args.run:
+        record = Recorder(args.bucket, args.run, Imds().instance_id() or "unknown", args.work,
+                          args.boot_log)
     log(
         f"idle after {args.idle_minutes:g} minutes under {args.idle_cores:g} of {cpus} cores; "
         f"the solve stops {args.stop_minutes:g} minutes before the cap of "
@@ -172,6 +293,7 @@ def main(argv: Optional[list] = None) -> int:
         stop_file=args.stop_file,
         flag=args.flag,
         cpus=cpus,
+        record=record,
     ).run()
     return 0
 

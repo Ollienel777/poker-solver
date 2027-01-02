@@ -17,7 +17,7 @@ signed in (`aws login --profile skein`); the instance is Amazon Linux 2023, whic
 | `awscli.py` | the laptop | the AWS CLI with a profile and a region |
 | `instance/user-data.sh` | the instance, at boot | schedules the cap, fetches the source, starts the three below, shuts down when the runner ends |
 | `instance/runner.py` | the instance | builds the solver, fetches the buckets and the newest checkpoints, solves, syncs to S3, records the outcome, shuts down |
-| `instance/watchdog.py` | the instance | shuts down after 15 idle minutes; stops the solve 10 minutes before the cap |
+| `instance/watchdog.py` | the instance | shuts down after 15 idle minutes, leaving an `idle` status and the logs in S3 first; stops the solve 10 minutes before the cap |
 | `instance/spot.py` | the instance | on the two-minute spot notice, stops the solve with a checkpoint |
 | `instance/imds.py` | the instance | the instance metadata service, IMDSv2 |
 | `tests/` | anywhere | the offline tests |
@@ -28,9 +28,9 @@ signed in (`aws login --profile skein`); the instance is Amazon Linux 2023, whic
 | --- | --- | --- |
 | The run completes | the runner | the checkpoint at the run's iterations is synced, `status.json` says `done`, `shutdown -h now` |
 | The run fails | the runner, and the user data's `trap` | the error and the log's tail go to `status.json`, then the shutdown; if the runner itself dies, the user data's `trap` shuts down |
-| Nothing is running | the watchdog | under half a core busy in every minute for 15 minutes: `shutdown -h now`, and a forced power-off 3 minutes later if the instance is still up |
+| Nothing is running | the watchdog | under half a core busy in every minute for 15 minutes: `status.json` says `idle` (unless the runner wrote a status) and both logs go up, for 20 s at most, then `shutdown -h now`, and a forced power-off 3 minutes later if the instance is still up |
 | The cap nears | the watchdog | 10 minutes before the cap it writes the stop file; the solver checkpoints and ends; the runner syncs and shuts down |
-| The cap | the system | `shutdown -h +MINUTES`, scheduled before anything else at boot, powers off whatever happens |
+| The cap | the system | `shutdown -h +MINUTES`, scheduled before anything else at boot, powers off whatever happens; it records nothing, but the runner uploads both logs with every minute's sync |
 | Spot interruption | the spot handler | on the notice it writes the stop file; the solver checkpoints within the two minutes, the runner syncs every 5 s, then shuts down; EC2 terminates the instance anyway |
 
 The instance launches with `--instance-initiated-shutdown-behavior terminate`, and a spot instance
@@ -80,7 +80,9 @@ zone unless given `--on-demand`.
   checkpoint checks.
 
 S3 holds the run in `s3://BUCKET/runs/RUN/`: `source.tar.gz`, `run.json`, `checkpoints/`, synced
-every minute and never pruned, `logs/INSTANCE.log` and `logs/INSTANCE-boot.log`, and `status.json`.
+every minute and never pruned, `logs/INSTANCE.log` and `logs/INSTANCE-boot.log`, uploaded with
+each sync and at the end, and `status.json`: `done`, `interrupted`, `capped`, `stopped` or `failed`
+from the runner, or `idle` from the watchdog, with the newest checkpoint's iterations.
 
 ```bash
 python aws/launch.py status a-seed1
@@ -106,7 +108,11 @@ They run offline in about 20 s, on Windows (with Git's bash) and on Linux, and C
   `run-instances` call (spot, terminate on shutdown, IMDSv2, the zone, the rendered user data);
 - the watchdog's timing on a clock of the test's making: the shutdown exactly 15 idle minutes after
   the load goes, a forced power-off 3 minutes after, one busy minute restarting the count, a
-  single-threaded checkpoint not counting as idle, the stop 10 minutes before the cap;
+  single-threaded checkpoint not counting as idle, the stop 10 minutes before the cap, and the record
+  uploaded before the shutdown, which still comes on time when the record raises;
+- the idle record through a fake CLI: the `idle` status with the newest checkpoint and both logs, a
+  runner's status never overwritten, and a refused, a hanging and a missing upload each returning
+  by the deadline, with the shutdown after it;
 - the spot handler against a mock metadata service: tokens on every request, a token fetched again
   when it expires, the stop file and the flag on the notice, polling only on an on-demand instance;
 - the runner on a folder standing in for S3 and a script standing in for the solver: a run to

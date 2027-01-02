@@ -8,7 +8,8 @@ the instances write:
     source.tar.gz       the repository at the launched commit, this script included
     run.json            the solve: its config, iterations, other solver options and buckets
     checkpoints/        the checkpoint folder, synced up every minute and never pruned
-    logs/INSTANCE.log   each instance's solve output, and INSTANCE-boot.log its boot's
+    logs/INSTANCE.log   each instance's solve output, and INSTANCE-boot.log its boot's, uploaded
+                        with every sync and at the end
     status.json         how the last instance's run ended
 
 A run whose status is `done` is not solved again. Otherwise the newest two checkpoints in S3,
@@ -24,6 +25,10 @@ The solve ends in one of these, written to `status.json`:
 - `stopped`: the solve stopped on its stop file for another reason.
 - `failed`: the build, a download, the solve or the last sync failed; the error and the log's
   tail say why.
+
+The runner keeps a copy of the status it wrote in `WORK/status.json`, so that the watchdog,
+which writes `idle` when it shuts down an instance where nothing ran for its window, never
+writes over it.
 
     python3 runner.py --bucket BUCKET --run RUN
 """
@@ -200,6 +205,11 @@ class Paths:
     def log(self) -> Path:
         return self.work / "solve.log"
 
+    @property
+    def status(self) -> Path:
+        """The copy of the final status the runner wrote, which the watchdog leaves alone."""
+        return self.work / "status.json"
+
 
 def run_command(argv: List[str], cwd: Optional[Path] = None) -> None:
     log("$ " + " ".join(argv))
@@ -301,12 +311,14 @@ class Runner:
         return argv + extra
 
     def sync(self) -> bool:
-        """Uploads the checkpoints and the log; False, having said why, if that failed."""
+        """Uploads the checkpoints and the logs; False, having said why, if that failed.
+
+        The logs go up each time, so that a run the cap's `shutdown` ends, which records
+        nothing, leaves them as they were at most a minute before."""
         try:
             if self.paths.checkpoints.is_dir():
                 self.s3.sync_up(self.paths.checkpoints, self.url("checkpoints/"))
-            if self.paths.log.exists():
-                self.s3.put(self.paths.log, self.url(f"logs/{self.instance}.log"))
+            self.put_logs()
             return True
         except (AwsError, OSError, subprocess.TimeoutExpired) as error:
             log(f"the sync failed, and will be tried again: {error}")
@@ -360,11 +372,26 @@ class Runner:
         lines = self.paths.log.read_text(errors="replace").splitlines()
         return lines[-LOG_TAIL_LINES:]
 
+    def put_logs(self) -> None:
+        if self.paths.log.exists():
+            self.s3.put(self.paths.log, self.url(f"logs/{self.instance}.log"))
+        if self.paths.boot_log.exists():
+            self.s3.put(self.paths.boot_log, self.url(f"logs/{self.instance}-boot.log"))
+
+    def keep_status(self, text: str) -> None:
+        """Keeps the status where the watchdog looks; best effort, as S3's copy matters more."""
+        try:
+            self.paths.status.parent.mkdir(parents=True, exist_ok=True)
+            self.paths.status.write_text(text)
+        except OSError as error:
+            log(f"could not keep the status in {self.paths.status}: {error}")
+
     def run(self) -> Optional[dict]:
         """The run; its status, or None if the run was done already."""
         status = self.s3.read(self.url("status.json"))
         if status is not None and json.loads(status).get("outcome") == "done":
             log("the run is done already: nothing to solve")
+            self.keep_status(status)
             return None
         text = self.s3.read(self.url("run.json"))
         if text is None:
@@ -403,12 +430,11 @@ class Runner:
         """Writes the status and uploads the logs, as far as S3 allows."""
         try:
             if status is not None:
-                self.s3.write(self.url("status.json"), json.dumps(status, indent=2) + "\n")
+                text = json.dumps(status, indent=2) + "\n"
+                self.keep_status(text)
+                self.s3.write(self.url("status.json"), text)
                 log(f"status: {status['outcome']} at {status['iterations']} iterations")
-            if self.paths.log.exists():
-                self.s3.put(self.paths.log, self.url(f"logs/{self.instance}.log"))
-            if self.paths.boot_log.exists():
-                self.s3.put(self.paths.boot_log, self.url(f"logs/{self.instance}-boot.log"))
+            self.put_logs()
         except (AwsError, OSError, subprocess.TimeoutExpired) as error:
             log(f"could not record the run's end in S3: {error}")
 

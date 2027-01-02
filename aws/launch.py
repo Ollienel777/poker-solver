@@ -683,8 +683,13 @@ class Launcher:
             status = self.read_json(bucket, f"runs/{run}/status.json")
             names = self.object_names(bucket, f"runs/{run}/checkpoints/")
             newest = max((n for n in names if n.startswith("checkpoint-")), default=None)
-            said = (f"{status['outcome']} at {status.get('iterations')}" if status
-                    else "no status yet")
+            said = "no status yet"
+            if status:
+                said = status["outcome"]
+                if status.get("iterations") is not None:
+                    said += f" at {status['iterations']}"
+                if status.get("reason"):
+                    said += " (" + status["reason"] + ")"
             self.out(f"Run          {run}: {said}; newest checkpoint {newest or 'none'}")
 
     def terminate(self, a: argparse.Namespace) -> None:

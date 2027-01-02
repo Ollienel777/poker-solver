@@ -29,7 +29,8 @@ aws s3 cp "s3://$BUCKET/runs/$RUN/source.tar.gz" "$WORK/source.tar.gz" --only-sh
 tar -xzf "$WORK/source.tar.gz" -C "$WORK/src"
 cd "$WORK/src/aws/instance"
 python3 watchdog.py --cap-minutes {{CAP_MINUTES}} --stop-minutes {{STOP_MINUTES}} \
-    --idle-minutes {{IDLE_MINUTES}} --stop-file "$FLAGS/stop" --flag "$FLAGS/capped" &
+    --idle-minutes {{IDLE_MINUTES}} --stop-file "$FLAGS/stop" --flag "$FLAGS/capped" \
+    --bucket "$BUCKET" --run "$RUN" --work "$WORK" &
 python3 spot.py --stop-file "$FLAGS/stop" --flag "$FLAGS/interrupted" &
 python3 runner.py --bucket "$BUCKET" --run "$RUN" --work "$WORK" --stop-file "$FLAGS/stop" \
     --interrupted "$FLAGS/interrupted" --capped "$FLAGS/capped"

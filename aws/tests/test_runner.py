@@ -178,6 +178,21 @@ class RunnerTest(unittest.TestCase):
         self.assertIsNone(status)
         self.assertEqual(self.shutdowns, ["nothing left to solve"])
         self.assertEqual(self.s3.json(f"runs/{RUN}/status.json"), {"outcome": "done"})
+        # Kept where the watchdog looks, so that it does not write `idle` over it.
+        self.assertEqual(json.loads(self.paths.status.read_text()), {"outcome": "done"})
+
+    def test_the_status_written_is_kept_for_the_watchdog(self):
+        self.settings()
+        status = self.execute(self.runner())
+        self.assertEqual(json.loads(self.paths.status.read_text()), status)
+        self.assertEqual(self.s3.json(f"runs/{RUN}/status.json"), status)
+
+    def test_each_sync_uploads_both_logs(self):
+        # So that a run the cap's shutdown ends, which records nothing, leaves its logs.
+        self.paths.log.write_text("the solve so far\n")
+        self.assertTrue(self.runner().sync())
+        self.assertEqual(sorted(self.s3.names(f"runs/{RUN}/logs")),
+                         ["i-test-boot.log", "i-test.log"])
 
     def interrupt_after(self, seconds, flag):
         """Writes `flag` and the stop file `seconds` after the solver has started."""

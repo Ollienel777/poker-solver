@@ -108,6 +108,7 @@ class UserDataTest(unittest.TestCase):
         self.assertIn("--bucket pk-solver-test --run a-test", runner)
         watchdog = next(line for line in lines if line.startswith("watchdog "))
         self.assertIn("--cap-minutes 195 --stop-minutes 10 --idle-minutes 15", watchdog)
+        self.assertIn("--bucket pk-solver-test --run a-test --work ", watchdog)
         self.assertTrue(any(line.startswith("spot ") for line in lines))
         # The boot log goes up before the shutdown.
         upload = next(i for i, line in enumerate(lines) if "-boot.log" in line)

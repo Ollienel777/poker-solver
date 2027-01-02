@@ -1,11 +1,17 @@
-"""The watchdog's timing, on a clock and CPU counters of the test's making."""
+"""The watchdog's timing, on a clock and CPU counters of the test's making, and the record it
+leaves in S3 before an idle shutdown, through a stand-in AWS CLI."""
 
+import json
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 import _paths
 import watchdog
+
+FAKE_AWS = _paths.TESTS / "fake_aws.py"
 
 PROC_STAT = """cpu  4705 150 1120 16250 520 0 30 0 0 0
 cpu0 2352 75 560 8125 260 0 15 0 0 0
@@ -24,6 +30,7 @@ class Clock:
         self.cores = float(cpus)
         self.shutdowns = []
         self.poweroffs = []
+        self.events = []
 
     def sleep(self, seconds):
         # Each second of every CPU is 100 ticks, `cores` of them busy.
@@ -37,9 +44,11 @@ class Clock:
 
     def shutdown(self, reason):
         self.shutdowns.append((self.now, reason))
+        self.events.append("shutdown")
 
     def poweroff(self):
         self.poweroffs.append(self.now)
+        self.events.append("poweroff")
 
 
 class WatchdogTest(unittest.TestCase):
@@ -49,7 +58,7 @@ class WatchdogTest(unittest.TestCase):
         self.stop = Path(folder.name) / "run" / "stop"
         self.flag = Path(folder.name) / "run" / "capped"
 
-    def watchdog(self, clock, cap_minutes=600.0, idle_minutes=15.0):
+    def watchdog(self, clock, cap_minutes=600.0, idle_minutes=15.0, record=None):
         return watchdog.Watchdog(
             cap_seconds=60 * cap_minutes,
             stop_seconds=600,
@@ -63,6 +72,7 @@ class WatchdogTest(unittest.TestCase):
             sleep=clock.sleep,
             shutdown=clock.shutdown,
             force_poweroff=clock.poweroff,
+            record=record,
         )
 
     def run_minutes(self, dog, clock, minutes, cores):
@@ -137,6 +147,126 @@ class WatchdogTest(unittest.TestCase):
             self.assertFalse(self.run_minutes(dog, clock, 4, cores=0.2))
             self.assertFalse(self.run_minutes(dog, clock, 3, cores=4.0))
         self.assertEqual(clock.shutdowns, [])
+
+    def idle_shutdown(self, record):
+        """Runs a watchdog with `record` to an idle shutdown: the clock, and the wall time the
+        step that shut down took."""
+        clock = Clock(cpus=4)
+        dog = self.watchdog(clock, idle_minutes=5, record=record)
+        clock.cores = 0.0
+        while True:
+            started = time.monotonic()
+            if dog.step():
+                return clock, time.monotonic() - started
+            clock.sleep(60)
+
+    def test_the_record_goes_up_before_the_shutdown(self):
+        records = []
+
+        def record(reason):
+            records.append(reason)
+            clock.events.append("record")
+
+        clock = Clock(cpus=4)
+        dog = self.watchdog(clock, idle_minutes=5, record=record)
+        self.assertTrue(self.run_minutes(dog, clock, 10, cores=0.0))
+        self.assertEqual(records, ["idle for 5 minutes"])
+        self.assertEqual(clock.events, ["record", "shutdown", "poweroff"])
+
+    def test_a_record_that_raises_still_shuts_down_and_powers_off_on_time(self):
+        def record(reason):
+            raise RuntimeError("no network")
+
+        clock, _ = self.idle_shutdown(record)
+        self.assertEqual(clock.shutdowns, [(300.0, "idle for 5 minutes")])
+        self.assertEqual(clock.poweroffs, [480.0])
+
+    def test_a_failing_upload_still_shuts_down_at_once(self):
+        with tempfile.TemporaryDirectory() as folder:
+            record = RecordTest.recorder(Path(folder), "fail", seconds=20)
+            clock, took = self.idle_shutdown(record)
+        self.assertEqual(clock.shutdowns, [(300.0, "idle for 5 minutes")])
+        self.assertEqual(clock.poweroffs, [480.0])
+        self.assertLess(took, 10, "a refused upload returns as soon as the CLI does")
+
+    def test_a_hanging_upload_still_shuts_down_on_time(self):
+        with tempfile.TemporaryDirectory() as folder:
+            record = RecordTest.recorder(Path(folder), "hang", seconds=1)
+            clock, took = self.idle_shutdown(record)
+        self.assertEqual(clock.shutdowns, [(300.0, "idle for 5 minutes")])
+        self.assertEqual(clock.poweroffs, [480.0])
+        self.assertLess(took, 6, "the uploads are killed at the record's deadline, 1 s here")
+
+
+class RecordTest(unittest.TestCase):
+    """The record an idle shutdown leaves in S3: `ROOT/BUCKET/runs/RUN/` for the stand-in."""
+
+    @staticmethod
+    def recorder(folder, mode, seconds=20.0, aws=None):
+        work = folder / "work"
+        (work / "checkpoints").mkdir(parents=True, exist_ok=True)
+        return watchdog.Recorder(
+            "pk-bucket", "a-test", "i-test", work, folder / "boot.log",
+            aws=aws or [sys.executable, str(FAKE_AWS), str(folder / "s3"), mode],
+            seconds=seconds,
+        )
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.dir = Path(folder.name)
+        self.work = self.dir / "work"
+        (self.work / "checkpoints").mkdir(parents=True)
+        for name in ("checkpoint-000000100000.pkc", "checkpoint-000000123456.pkc",
+                     ".checkpoint-000000150000.pkc.tmp", "strategy-000000123456.json.zst"):
+            (self.work / "checkpoints" / name).write_text("x")
+        (self.work / "solve.log").write_text("the solve's output\n")
+        (self.dir / "boot.log").write_text("cloud-init output\n")
+        self.run_dir = self.dir / "s3" / "pk-bucket" / "runs" / "a-test"
+
+    def test_an_idle_shutdown_leaves_its_status_and_both_logs(self):
+        self.recorder(self.dir, "ok")("idle for 15 minutes")
+        status = json.loads((self.run_dir / "status.json").read_text())
+        self.assertEqual(status["outcome"], "idle")
+        self.assertEqual(status["reason"], "idle for 15 minutes")
+        self.assertEqual(status["iterations"], 123456, "the newest whole checkpoint")
+        self.assertEqual(status["instance"], "i-test")
+        self.assertRegex(status["finished"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertEqual((self.run_dir / "logs" / "i-test.log").read_text(),
+                         "the solve's output\n")
+        self.assertEqual((self.run_dir / "logs" / "i-test-boot.log").read_text(),
+                         "cloud-init output\n")
+
+    def test_a_run_with_no_checkpoint_says_so(self):
+        for path in (self.work / "checkpoints").iterdir():
+            path.unlink()
+        (self.work / "solve.log").unlink()
+        self.recorder(self.dir, "ok")("idle for 15 minutes")
+        self.assertIsNone(json.loads((self.run_dir / "status.json").read_text())["iterations"])
+        self.assertEqual(sorted(p.name for p in (self.run_dir / "logs").iterdir()),
+                         ["i-test-boot.log"], "only the logs that are there")
+
+    def test_a_final_status_from_the_runner_is_not_overwritten(self):
+        (self.work / "status.json").write_text(json.dumps({"outcome": "capped"}))
+        self.recorder(self.dir, "ok")("idle for 15 minutes")
+        self.assertFalse((self.run_dir / "status.json").exists())
+        self.assertTrue((self.run_dir / "logs" / "i-test.log").exists(), "the logs still go")
+
+    def test_a_failing_upload_is_no_error(self):
+        started = time.monotonic()
+        self.recorder(self.dir, "fail")("idle for 15 minutes")
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertFalse(self.run_dir.exists())
+
+    def test_a_hanging_upload_is_killed_at_the_deadline(self):
+        started = time.monotonic()
+        self.recorder(self.dir, "hang", seconds=1)("idle for 15 minutes")
+        self.assertLess(time.monotonic() - started, 6)
+        self.assertFalse(self.run_dir.exists())
+
+    def test_a_missing_cli_is_no_error(self):
+        self.recorder(self.dir, "ok", aws=[str(self.dir / "no-such-aws")])("idle for 15 minutes")
+        self.assertFalse(self.run_dir.exists())
 
 
 if __name__ == "__main__":
