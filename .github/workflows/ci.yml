@@ -49,3 +49,12 @@ jobs:
       - name: Slow tests
         if: ${{ inputs.slow }}
         run: cargo test --workspace --release -- --ignored
+
+  # The AWS run tooling (aws/README.md): Python's standard library and bash, no AWS.
+  aws:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - run: python3 -m unittest discover -s aws/tests -t aws/tests

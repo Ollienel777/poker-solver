@@ -14,8 +14,12 @@
 //! `strategy-<iterations>.json.zst`, and prints how far the strategy moved since the last one
 //! (`pk_preflop::export`); it then removes the strategy files beside checkpoints no longer kept,
 //! except the first of each decade of iterations (DECISIONS P110).
+//!
+//! Given `--stop-file`, it looks for that file every second, and once it is there stops between
+//! iterations, writes a checkpoint, removes the file and ends, as AWS's spot interruption
+//! notice asks (DECISIONS P115). A file there before the solve starts is refused.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
@@ -100,11 +104,18 @@ pub struct Args {
     /// Write no checkpoint
     #[arg(
         long,
-        conflicts_with_all = ["checkpoint_dir", "checkpoint_every", "resume"],
+        conflicts_with_all = ["checkpoint_dir", "checkpoint_every", "resume", "stop_file"],
         help_heading = "Checkpoints"
     )]
     pub no_checkpoints: bool,
+
+    /// Once this file appears, stop within a second, write a checkpoint, remove the file and end
+    #[arg(long, value_name = "FILE", help_heading = "Checkpoints")]
+    pub stop_file: Option<PathBuf>,
 }
+
+/// How often `--stop-file` is looked for.
+const STOP_POLL: Duration = Duration::from_secs(1);
 
 fn parse_minutes(text: &str) -> Result<f64, String> {
     match text.trim().parse::<f64>() {
@@ -131,6 +142,14 @@ pub fn abstraction(args: &GameArgs, categories: bool) -> Result<Box<dyn CardAbst
 }
 
 pub fn run(args: &Args) -> Result<()> {
+    if let Some(stop) = &args.stop_file
+        && stop.exists()
+    {
+        bail!(
+            "the stop file {} is there already, so the solve would stop at once; remove it",
+            stop.display()
+        );
+    }
     let input = preflop_input::load_config(&args.game.config)?;
     let config = &input.config;
     let abstraction = abstraction(&args.game, args.categories)?;
@@ -190,6 +209,8 @@ pub fn run(args: &Args) -> Result<()> {
         })
     });
     let mut before = Duration::ZERO;
+    // The iterations of the newest checkpoint on disk, which a stop need not write again.
+    let mut saved = None;
     if let Some(dir) = &dir {
         if args.resume {
             let Some(resumed) = checkpoint::resume(&mut solver, dir)? else {
@@ -211,6 +232,7 @@ pub fn run(args: &Args) -> Result<()> {
                 ),
             );
             before = resumed.elapsed;
+            saved = Some(resumed.iterations);
         } else if let Some((_, newest)) = checkpoint::list(dir)?.first() {
             bail!(
                 "{} already holds checkpoints, the newest {}; resume that solve with --resume, \
@@ -248,6 +270,15 @@ pub fn run(args: &Args) -> Result<()> {
                 "to {}, {when} and at the end, keeping the last {}",
                 dir.display(),
                 checkpoint::KEEP
+            ),
+        );
+    }
+    if let Some(stop) = &args.stop_file {
+        field(
+            "Stop file",
+            format!(
+                "{}: once it appears, the solve stops with a checkpoint",
+                stop.display()
             ),
         );
     }
@@ -294,7 +325,13 @@ pub fn run(args: &Args) -> Result<()> {
             *previous = Some(strategy);
             Ok(())
         };
+    let stop_requested = || args.stop_file.as_deref().is_some_and(Path::exists);
+    let mut stopped = false;
     while solver.iterations() < args.iterations {
+        if stop_requested() {
+            stopped = true;
+            break;
+        }
         let at = solver.iterations();
         let mut stop = args
             .iterations
@@ -303,9 +340,14 @@ pub fn run(args: &Args) -> Result<()> {
             stop = stop.min((at / every + 1) * every);
         }
         // The solver stops between iterations once the next timed checkpoint is due, so that
-        // checkpoints keep their time however slow an iteration is.
+        // checkpoints keep their time however slow an iteration is, and each second if there
+        // is a stop file to look for. A run stopped and carried on is the run in one.
         let interval = Duration::from_secs_f64(60.0 * args.checkpoint_minutes);
-        let deadline = dir.as_ref().map(|_| last_checkpoint + interval);
+        let mut deadline = dir.as_ref().map(|_| last_checkpoint + interval);
+        if args.stop_file.is_some() {
+            let poll = Instant::now() + STOP_POLL;
+            deadline = Some(deadline.map_or(poll, |due| due.min(poll)));
+        }
         solver.run_until(stop - at, threads_used as usize, deadline);
         let elapsed = start.elapsed();
         let done = solver.iterations();
@@ -326,16 +368,37 @@ pub fn run(args: &Args) -> Result<()> {
             && (due_by_count || due_by_time)
         {
             save(&solver, dir, &mut previous)?;
+            saved = Some(done);
             last_checkpoint = Instant::now();
         }
     }
-    if let Some(dir) = &dir {
+    if let Some(dir) = &dir
+        && saved != Some(solver.iterations())
+    {
         save(&solver, dir, &mut previous)?;
     }
     let elapsed = start.elapsed();
     println!();
+    if let Some(stop) = args.stop_file.as_ref().filter(|_| stopped) {
+        // The checkpoint is written, so the request is answered.
+        if let Err(error) = std::fs::remove_file(stop)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            bail!("could not remove the stop file {}: {error}", stop.display());
+        }
+        field(
+            "Stopped",
+            format!(
+                "{} appeared, so the solve stopped at {} of {} iterations and removed it; run \
+                 again with --resume to go on",
+                stop.display(),
+                thousands(solver.iterations()),
+                thousands(args.iterations)
+            ),
+        );
+    }
     field(
-        "Done",
+        if stopped { "Ran" } else { "Done" },
         format!(
             "{} iterations in {}, {} a second",
             thousands(solver.iterations()),
