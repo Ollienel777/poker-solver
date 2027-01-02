@@ -457,7 +457,7 @@ def execute(runner: Runner, shutdown: Callable[[str], None] = shutdown) -> Optio
     return status
 
 
-def main(argv: Optional[list] = None) -> int:
+def parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--bucket", required=True)
     parser.add_argument("--run", required=True)
@@ -466,7 +466,11 @@ def main(argv: Optional[list] = None) -> int:
     parser.add_argument("--interrupted", type=Path, default=Path("/run/pk/interrupted"))
     parser.add_argument("--capped", type=Path, default=Path("/run/pk/capped"))
     parser.add_argument("--boot-log", type=Path, default=Path("/var/log/cloud-init-output.log"))
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: Optional[list] = None) -> int:
+    args = parser().parse_args(argv)
     paths = Paths(args.work, args.stop_file, args.interrupted, args.capped, args.boot_log)
     runner = Runner(S3(), args.bucket, args.run, paths, Imds().instance_id() or "unknown")
     status = execute(runner)

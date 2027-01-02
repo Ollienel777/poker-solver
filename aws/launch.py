@@ -40,6 +40,9 @@ from awscli import Aws, AwsError
 
 REPO = Path(__file__).resolve().parent.parent
 USER_DATA = Path(__file__).resolve().parent / "instance" / "user-data.sh"
+# The user data's path in the repository: a launch reads it from the run's commit, so that it
+# always matches the scripts in the run's `source.tar.gz`, which the instance runs.
+USER_DATA_PATH = "aws/instance/user-data.sh"
 PROFILE = "skein"
 REGION = "us-east-2"
 PROJECT = "poker-solver"
@@ -127,6 +130,17 @@ def render_user_data(template: str, values: Dict[str, str]) -> str:
     if len(text.encode()) > 16 * 1024:
         raise LaunchError("the user data is over EC2's 16 KB")
     return text
+
+
+def relaunch_speed(settings: dict, instance_name: str, given: Optional[float]) -> Optional[float]:
+    """The speed a relaunch plans with: the one given; else the run's, if it was measured on the
+    same instance type; else None, so that the plan takes the config's assumed speed per core,
+    or asks for `--speed`. A run.json from before `speed_measured` counts as assumed."""
+    if given is not None:
+        return given
+    if settings.get("speed_measured") and settings.get("speed_instance_type") == instance_name:
+        return settings.get("speed")
+    return None
 
 
 def tags(run: str) -> List[dict]:
@@ -534,9 +548,20 @@ class Launcher:
             raise LaunchError(f"{', '.join(missing)} missing: run `python aws/launch.py setup`")
         return group
 
+    def user_data_template(self, commit: str) -> str:
+        """The user data as the run's commit has it, not as the working tree does."""
+        try:
+            return self.git("show", f"{commit}:{USER_DATA_PATH}") + "\n"
+        except subprocess.CalledProcessError as error:
+            raise LaunchError(
+                f"cannot read {USER_DATA_PATH} at the run's commit {commit[:12]}: "
+                f"{(error.stderr or '').strip() or 'git show failed'}; fetch that commit first"
+            ) from None
+
     def start_instance(
         self,
         run: str,
+        commit: str,
         bucket: str,
         instance: cost.InstanceType,
         zone: Optional[str],
@@ -555,7 +580,7 @@ class Launcher:
             "STOP_MINUTES": str(STOP_MINUTES),
             "IDLE_MINUTES": f"{idle_minutes:g}",
         }
-        user_data = render_user_data(USER_DATA.read_text(), values)
+        user_data = render_user_data(self.user_data_template(commit), values)
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "user-data.sh"
             path.write_bytes(user_data.encode())
@@ -625,6 +650,9 @@ class Launcher:
                 "instance_type": instance.name,
                 "spot": not a.on_demand,
                 "speed": estimate.speed,
+                # A relaunch keeps a measured speed only on the same instance type.
+                "speed_measured": a.speed is not None,
+                "speed_instance_type": instance.name,
                 "memory_gb": memory_gb,
                 "idle_test": bool(a.idle_test),
                 "created": now_iso(),
@@ -632,8 +660,8 @@ class Launcher:
             path = Path(folder) / "run.json"
             path.write_text(json.dumps(settings, indent=2) + "\n")
             self.aws("s3", "cp", str(path), prefix + "run.json", "--only-show-errors")
-        return self.start_instance(a.run, bucket, instance, zone, not a.on_demand, estimate,
-                                   group, a.idle_minutes)
+        return self.start_instance(a.run, commit, bucket, instance, zone, not a.on_demand,
+                                   estimate, group, a.idle_minutes)
 
     def relaunch(self, a: argparse.Namespace) -> Optional[dict]:
         check_run_name(a.run)
@@ -656,16 +684,21 @@ class Launcher:
         if status:
             self.out(f"Last         {status.get('outcome')} at {status.get('iterations')} "
                      f"iterations on {status.get('instance')}")
+        commit = settings.get("commit")
+        if not commit:
+            raise LaunchError(f"the run {a.run}'s run.json names no commit")
         spot = settings.get("spot", True) and not a.on_demand
+        instance_name = a.instance_type or settings["instance_type"]
         instance, zone, estimate = self.plan(
-            a.run, settings["config"], int(settings["iterations"]), start,
-            a.instance_type or settings["instance_type"], spot, settings.get("solver_args", []),
-            a.speed or settings.get("speed"), a.memory_gb or settings.get("memory_gb"),
-            bool(settings.get("buckets")), a.max_hours, a.idle_minutes)
+            a.run, settings["config"], int(settings["iterations"]), start, instance_name, spot,
+            settings.get("solver_args", []), relaunch_speed(settings, instance_name, a.speed),
+            a.memory_gb or settings.get("memory_gb"), bool(settings.get("buckets")),
+            a.max_hours, a.idle_minutes)
+        self.out(f"Source       commit {commit[:12]}, as launched, with its user data")
         if not self.confirm(a.yes):
             self.out("Nothing launched.")
             return None
-        return self.start_instance(a.run, bucket, instance, zone, spot, estimate, group,
+        return self.start_instance(a.run, commit, bucket, instance, zone, spot, estimate, group,
                                    a.idle_minutes)
 
     def status(self, a: argparse.Namespace) -> None:

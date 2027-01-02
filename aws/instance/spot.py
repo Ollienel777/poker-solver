@@ -74,13 +74,17 @@ def watch(
     return False
 
 
-def main(argv: Optional[list] = None) -> int:
+def parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--stop-file", type=Path, required=True)
     parser.add_argument("--flag", type=Path, required=True)
     parser.add_argument("--poll-seconds", type=float, default=5.0)
     parser.add_argument("--endpoint", default=ENDPOINT)
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: Optional[list] = None) -> int:
+    args = parser().parse_args(argv)
     log(f"watching {args.endpoint}{NOTICE} every {args.poll_seconds:g} s")
     watch(Imds(args.endpoint), args.stop_file, args.flag, args.poll_seconds)
     return 0

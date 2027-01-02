@@ -12,10 +12,15 @@ It runs beside the runner, and does not depend on it.
   powers off at once, without stopping the services.
 - **Record.** Just before that shutdown it leaves the run's record in S3, since the runner,
   hung or dead, will not: a `status.json` whose outcome is `idle`, with the reason, the time and
-  the newest checkpoint's iterations, and the solve and boot logs. It never writes over a final
-  status the runner wrote (`work/status.json` is there). The uploads run at once, side by side,
-  and whatever has not finished in `RECORD_SECONDS` (20) is killed: the shutdown matters more
-  than the record, so a failed or hanging upload delays it by 20 seconds at most.
+  the newest checkpoint's iterations, and the solve and boot logs. It never writes over a status
+  this instance's runner wrote, whose copy is `work/status.json`, and replaces one an earlier
+  instance of the run left in S3. The uploads run at once, side by side, and whatever has not
+  finished in `RECORD_SECONDS` (20) is killed: the shutdown matters more than the record, so a
+  failed or hanging upload delays it by 20 seconds at most.
+- **Faults.** A sample that fails is logged and the next one tried, and each step of the
+  shutdown goes ahead whatever the one before it did, so that no fault leaves only the cap.
+- **Ready.** Once its options are read it writes `--ready`, and the user data starts the runner
+  only then, so a watchdog that cannot start ends the instance instead of leaving it unwatched.
 - **Cap.** `--stop-minutes` (10) before `--cap-minutes` since boot, it writes the cap flag and
   the stop file, so that the solver checkpoints and ends and the runner syncs and shuts down.
   At the cap itself the instance powers off whatever happens, by the `shutdown` the user data
@@ -236,33 +241,50 @@ class Watchdog:
         if not self.stopped and now >= self.stop_at:
             self.stopped = True
             log(f"{now / 60:.1f} minutes since boot: stopping the solve before the cap")
-            self.flag.parent.mkdir(parents=True, exist_ok=True)
-            self.flag.write_text(f"{now:.0f} s since boot\n")
-            self.stop_file.parent.mkdir(parents=True, exist_ok=True)
-            self.stop_file.write_text("the run's cap\n")
+            try:
+                self.flag.parent.mkdir(parents=True, exist_ok=True)
+                self.flag.write_text(f"{now:.0f} s since boot\n")
+                self.stop_file.parent.mkdir(parents=True, exist_ok=True)
+                self.stop_file.write_text("the run's cap\n")
+            except OSError as error:
+                log(f"could not write the stop file, so the cap's shutdown will end the run: "
+                    f"{error}")
         busy, total = self.read_cpu()
         if self.meter.sample(now, busy, total):
             minutes = self.meter.idle_seconds / 60
             reason = f"idle for {minutes:g} minutes"
             log(f"{reason}, under {self.meter.idle_cores:g} cores busy: shutting down")
-            if self.record is not None:
-                try:
-                    self.record(reason)
-                except Exception as error:  # noqa: BLE001 - nothing may stop the shutdown
-                    log(f"could not leave the record in S3: {type(error).__name__}: {error}")
-            self.shutdown(reason)
-            self.sleep(self.force_after_seconds)
-            log("still up after the shutdown: powering off at once")
-            self.force_poweroff()
+            self.shut_down(reason)
             return True
         return False
 
+    def shut_down(self, reason: str) -> None:
+        """The record, the shutdown and, if the instance is still up, the forced power-off;
+        each goes ahead whatever the one before it did."""
+        for what, act in (("leave the record in S3", lambda: self.record and self.record(reason)),
+                          ("shut down", lambda: self.shutdown(reason))):
+            try:
+                act()
+            except Exception as error:  # noqa: BLE001 - nothing may stop what follows
+                log(f"could not {what}: {type(error).__name__}: {error}")
+        self.sleep(self.force_after_seconds)
+        log("still up after the shutdown: powering off at once")
+        self.force_poweroff()
+
     def run(self) -> None:
-        while not self.step():
+        """Samples until it has shut the instance down. A sample that fails is logged and the
+        next one tried, so that no fault ends the watchdog and leaves only the cap."""
+        while True:
+            try:
+                if self.step():
+                    return
+            except Exception as error:  # noqa: BLE001 - the watchdog must outlive any fault
+                log(f"a sample failed, and the next will be tried: "
+                    f"{type(error).__name__}: {error}")
             self.sleep(self.sample_seconds)
 
 
-def main(argv: Optional[list] = None) -> int:
+def parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--cap-minutes", type=float, required=True)
     parser.add_argument("--stop-minutes", type=float, default=10.0)
@@ -274,7 +296,14 @@ def main(argv: Optional[list] = None) -> int:
     parser.add_argument("--run", help="the run's name, for the record")
     parser.add_argument("--work", type=Path, default=Path("/opt/pk"))
     parser.add_argument("--boot-log", type=Path, default=Path("/var/log/cloud-init-output.log"))
-    args = parser.parse_args(argv)
+    parser.add_argument("--ready", type=Path,
+                        help="a file to write once the options are read, which the user data "
+                             "waits for before it starts the runner")
+    return parser
+
+
+def main(argv: Optional[list] = None) -> int:
+    args = parser().parse_args(argv)
     cpus = os.cpu_count() or 1
     record = None
     if args.bucket and args.run:
@@ -285,7 +314,7 @@ def main(argv: Optional[list] = None) -> int:
         f"the solve stops {args.stop_minutes:g} minutes before the cap of "
         f"{args.cap_minutes:g} minutes since boot"
     )
-    Watchdog(
+    dog = Watchdog(
         cap_seconds=60 * args.cap_minutes,
         stop_seconds=60 * args.stop_minutes,
         idle_cores=args.idle_cores,
@@ -294,7 +323,11 @@ def main(argv: Optional[list] = None) -> int:
         flag=args.flag,
         cpus=cpus,
         record=record,
-    ).run()
+    )
+    if args.ready:
+        args.ready.parent.mkdir(parents=True, exist_ok=True)
+        args.ready.write_text(f"{os.getpid()}\n")
+    dog.run()
     return 0
 
 

@@ -181,6 +181,59 @@ class WatchdogTest(unittest.TestCase):
         self.assertEqual(clock.shutdowns, [(300.0, "idle for 5 minutes")])
         self.assertEqual(clock.poweroffs, [480.0])
 
+    def test_a_shutdown_that_raises_still_powers_off(self):
+        clock = Clock(cpus=4)
+
+        def shutdown(reason):
+            clock.events.append("shutdown")
+            raise FileNotFoundError("shutdown")
+
+        dog = watchdog.Watchdog(
+            cap_seconds=36000, stop_seconds=600, idle_cores=0.5, idle_seconds=300,
+            stop_file=self.stop, flag=self.flag, cpus=4, read_cpu=clock.read_cpu,
+            uptime=lambda: clock.now, sleep=clock.sleep, shutdown=shutdown,
+            force_poweroff=clock.poweroff,
+        )
+        clock.cores = 0.0
+        dog.run()
+        self.assertEqual(clock.events, ["shutdown", "poweroff"])
+        self.assertEqual(clock.poweroffs, [480.0])
+
+    def test_a_sample_that_fails_does_not_end_the_watchdog(self):
+        clock = Clock(cpus=4)
+        reads = []
+
+        def read_cpu():
+            reads.append(clock.now)
+            if len(reads) <= 3:
+                raise OSError("/proc/stat")
+            return clock.read_cpu()
+
+        dog = watchdog.Watchdog(
+            cap_seconds=36000, stop_seconds=600, idle_cores=0.5, idle_seconds=300,
+            stop_file=self.stop, flag=self.flag, cpus=4, read_cpu=read_cpu,
+            uptime=lambda: clock.now, sleep=clock.sleep, shutdown=clock.shutdown,
+            force_poweroff=clock.poweroff,
+        )
+        clock.cores = 0.0
+        dog.run()
+        # Three failed samples, then five idle minutes from the first that worked.
+        self.assertEqual(clock.shutdowns, [((3 + 5) * 60.0, "idle for 5 minutes")])
+        self.assertEqual(clock.poweroffs, [(3 + 5) * 60.0 + 180])
+
+    def test_a_stop_file_that_cannot_be_written_still_lets_the_idle_shutdown_come(self):
+        clock = Clock(cpus=4)
+        blocked = Path(self.stop).parent.parent / "a-file"
+        blocked.write_text("not a folder")
+        dog = watchdog.Watchdog(
+            cap_seconds=60 * 12, stop_seconds=600, idle_cores=0.5, idle_seconds=300,
+            stop_file=blocked / "stop", flag=blocked / "capped", cpus=4,
+            read_cpu=clock.read_cpu, uptime=lambda: clock.now, sleep=clock.sleep,
+            shutdown=clock.shutdown, force_poweroff=clock.poweroff,
+        )
+        self.assertTrue(self.run_minutes(dog, clock, 10, cores=0.0))
+        self.assertEqual(clock.shutdowns, [(300.0, "idle for 5 minutes")])
+
     def test_a_failing_upload_still_shuts_down_at_once(self):
         with tempfile.TemporaryDirectory() as folder:
             record = RecordTest.recorder(Path(folder), "fail", seconds=20)
@@ -245,6 +298,17 @@ class RecordTest(unittest.TestCase):
         self.assertIsNone(json.loads((self.run_dir / "status.json").read_text())["iterations"])
         self.assertEqual(sorted(p.name for p in (self.run_dir / "logs").iterdir()),
                          ["i-test-boot.log"], "only the logs that are there")
+
+    def test_a_relaunch_replaces_the_status_the_last_instance_left(self):
+        # S3 holds the last instance's `capped` while this one runs; this instance's runner has
+        # written nothing, so the status becomes this instance's `idle`.
+        (self.run_dir).mkdir(parents=True)
+        (self.run_dir / "status.json").write_text(
+            json.dumps({"outcome": "capped", "instance": "i-last", "iterations": 100000}))
+        self.recorder(self.dir, "ok")("idle for 15 minutes")
+        status = json.loads((self.run_dir / "status.json").read_text())
+        self.assertEqual((status["outcome"], status["instance"]), ("idle", "i-test"))
+        self.assertEqual(status["iterations"], 123456)
 
     def test_a_final_status_from_the_runner_is_not_overwritten(self):
         (self.work / "status.json").write_text(json.dumps({"outcome": "capped"}))

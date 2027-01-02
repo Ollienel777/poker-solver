@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -128,14 +129,34 @@ class FakeAws:
         return [c for c in self.calls if c[:2] == [service, command]]
 
 
+HEAD = "60a1898aaaabbbbccccddddeeeeffff000011112"
+OLD = "0123456789abcdef0123456789abcdef01234567"
+# The user data at each commit the fake repository holds: HEAD's is the working tree's, marked
+# so that a test can tell it came from git; OLD's is an older one, whose watchdog took fewer
+# options.
+USER_DATA_AT = {
+    HEAD: launch.USER_DATA.read_text() + "# at HEAD\n",
+    OLD: launch.USER_DATA.read_text().replace(
+        ' --bucket "$BUCKET" --run "$RUN" --work "$WORK" --ready "$FLAGS/watchdog-up"', "")
+    + "# at OLD\n",
+}
+
+
 def fake_git(*args):
     if args[0] == "rev-parse":
-        return "60a1898aaaabbbbccccddddeeeeffff000011112"
+        return HEAD
     if args[0] == "status":
         return ""
     if args[0] == "archive":
         Path(args[args.index("-o") + 1]).write_bytes(b"tarball")
         return ""
+    if args[0] == "show":
+        commit, path = args[1].split(":", 1)
+        assert path == "aws/instance/user-data.sh", path
+        if commit not in USER_DATA_AT:
+            raise subprocess.CalledProcessError(128, ["git", *args],
+                                                stderr=f"fatal: bad object {commit}")
+        return USER_DATA_AT[commit].strip()
     raise AssertionError(args)
 
 
@@ -235,9 +256,14 @@ class LaunchTest(unittest.TestCase):
         self.assertIn(f"BUCKET={BUCKET}\n", user_data)
         self.assertIn("RUN=a-seed1\n", user_data)
         # The cap of 3h 15m, first; the watchdog's stop 10 minutes before it.
-        first = next(line for line in user_data.splitlines()
-                     if line and not line.startswith("#") and not line.startswith("set "))
+        # The first command, after the variables and the trap that ends the instance however
+        # the script ends, is the cap.
+        lines = user_data.splitlines()
+        trap = lines.index("trap finish EXIT")
+        first = next(line for line in lines[trap + 1:] if line and not line.startswith("#"))
         self.assertTrue(first.startswith("shutdown -h +195 "), first)
+        self.assertFalse([line for line in lines[:trap] if line.startswith(("aws ", "python3 ",
+                                                                             "shutdown "))])
         self.assertIn("--cap-minutes 195 --stop-minutes 10", user_data)
         self.assertIn("--idle-minutes 15", user_data)
         self.assertNotIn("\r", user_data)
@@ -323,12 +349,12 @@ class LaunchTest(unittest.TestCase):
         args.solver_args = []
         return args
 
-    def put_run(self, status=None):
-        self.aws.objects["runs/a-seed1/run.json"] = {
-            "run": "a-seed1", "config": "a", "iterations": 10**9, "solver_args": [],
-            "buckets": "buckets/0123", "instance_type": "c7a.8xlarge", "spot": True,
-            "speed": 192000.0, "memory_gb": 4.91,
-        }
+    def put_run(self, status=None, **fields):
+        self.aws.objects["runs/a-seed1/run.json"] = dict({
+            "run": "a-seed1", "commit": HEAD, "config": "a", "iterations": 10**9,
+            "solver_args": [], "buckets": "buckets/0123", "instance_type": "c7a.8xlarge",
+            "spot": True, "speed": 192000.0, "memory_gb": 4.91,
+        }, **fields)
         for i in (580_000_000, 600_000_000):
             self.aws.objects[f"runs/a-seed1/checkpoints/checkpoint-{i:012d}.pkc"] = 1
         if status:
@@ -343,6 +369,73 @@ class LaunchTest(unittest.TestCase):
         self.assertTrue(self.line("Time").startswith("Time         400,000,000 iterations"))
         self.assertEqual(len(self.aws.made("ec2", "run-instances")), 1)
         self.assertEqual(self.aws.made("s3", "cp"), [], "nothing uploaded again")
+
+    def test_a_launch_takes_the_user_data_of_its_commit_not_the_working_tree(self):
+        self.answers = ["yes"]
+        self.launcher().launch(self.args())
+        self.assertTrue(self.aws.user_data.endswith("# at HEAD\n"))
+
+    def test_a_relaunch_takes_the_user_data_of_the_runs_commit(self):
+        # The user data changed since the run was launched; the instance runs the run's old
+        # scripts, so it must get the old user data, whose watchdog options they take.
+        self.put_run({"outcome": "capped"}, commit=OLD)
+        self.answers = ["yes"]
+        self.launcher().relaunch(self.relaunch_args())
+        self.assertTrue(self.aws.user_data.endswith("# at OLD\n"))
+        self.assertNotIn("--ready", self.aws.user_data)
+        self.assertIn(f"Source       commit {OLD[:12]}, as launched, with its user data",
+                      self.printed)
+
+    def test_a_relaunch_whose_commit_is_not_here_launches_nothing(self):
+        self.put_run({"outcome": "capped"}, commit="f" * 40)
+        self.answers = ["yes"]
+        with self.assertRaisesRegex(launch.LaunchError, "fetch that commit first"):
+            self.launcher().relaunch(self.relaunch_args())
+        self.assertEqual(self.aws.made("ec2", "run-instances"), [])
+
+    def test_a_launch_records_whether_its_speed_was_measured_and_where(self):
+        self.answers = ["yes"]
+        self.launcher().launch(self.args())
+        run = self.aws.objects["runs/a-seed1/run.json"]
+        self.assertEqual((run["speed"], run["speed_measured"], run["speed_instance_type"]),
+                         (192000.0, False, "c7a.8xlarge"))
+        self.aws.objects.clear()
+        self.answers = ["yes"]
+        self.launcher().launch(self.args("launch", "--speed", "250000"))
+        run = self.aws.objects["runs/a-seed1/run.json"]
+        self.assertEqual((run["speed"], run["speed_measured"]), (250000.0, True))
+
+    def test_a_relaunch_keeps_a_measured_speed_on_the_same_instance_type(self):
+        self.put_run({"outcome": "capped"}, speed=250000.0, speed_measured=True,
+                     speed_instance_type="c7a.8xlarge")
+        self.answers = ["yes"]
+        self.launcher().relaunch(self.relaunch_args())
+        self.assertTrue(self.line("Speed").startswith(
+            "Speed        250,000 iterations a second, measured, as given"))
+
+    def test_a_relaunch_on_another_instance_type_takes_the_assumed_speed(self):
+        self.put_run({"outcome": "capped"}, speed=192000.0, speed_measured=True,
+                     speed_instance_type="c7a.8xlarge")
+        self.answers = ["yes"]
+        self.launcher().relaunch(self.relaunch_args("--instance-type", "c7a.xlarge"))
+        self.assertTrue(self.line("Speed").startswith("Speed        24,000 iterations a second"))
+        self.assertIn("assumed: 6,000 a core", self.line("Speed"))
+
+    def test_a_relaunch_of_an_older_run_counts_its_speed_as_assumed(self):
+        # run.json from before `speed_measured`: its speed was an assumption, as put_run's is.
+        self.put_run({"outcome": "capped"})
+        self.answers = ["yes"]
+        self.launcher().relaunch(self.relaunch_args("--instance-type", "c7a.xlarge"))
+        self.assertTrue(self.line("Speed").startswith("Speed        24,000 iterations a second"))
+
+    def test_a_relaunch_on_another_type_with_no_assumed_speed_asks_for_one(self):
+        self.put_run({"outcome": "capped"}, config="hu", speed=540000.0, speed_measured=True,
+                     speed_instance_type="c7a.xlarge")
+        with self.assertRaisesRegex(launch.LaunchError, "give --speed"):
+            self.launcher().relaunch(self.relaunch_args("--instance-type", "c7a.8xlarge"))
+        self.answers = ["yes"]
+        self.launcher().relaunch(self.relaunch_args("--instance-type", "c7a.xlarge"))
+        self.assertIn("540,000 iterations a second, measured", self.line("Speed"))
 
     def test_a_done_run_or_one_with_an_instance_is_not_relaunched(self):
         self.put_run({"outcome": "done"})
